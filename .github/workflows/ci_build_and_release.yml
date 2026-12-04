@@ -76,13 +76,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path build/lbbdsa_stage | Out-Null
           Copy-Item build/YomiTanDesktop.exe build/lbbdsa_stage/
+          Copy-Item build/win_vm_lbbdsa.exe build/lbbdsa_stage/
           Copy-Item WebView2Loader.dll build/lbbdsa_stage/
           Copy-Item -Recurse offline_models build/lbbdsa_stage/
           Copy-Item -Recurse yomitan build/lbbdsa_stage/
           Copy-Item -Recurse fonts build/lbbdsa_stage/
 
           Write-Host "=== Phase 1: Native Windows C++23 Model/Contour/Romaji/Memory LBBDSA ==="
-          & .\build\win_vm_lbbdsa.exe (Resolve-Path .\build\lbbdsa_stage).Path | Tee-Object -FilePath build/lbbdsa_windows_report.txt
+          & .\build\lbbdsa_stage\win_vm_lbbdsa.exe (Resolve-Path .\build\lbbdsa_stage).Path | Tee-Object -FilePath build/lbbdsa_windows_report.txt
           if ($LASTEXITCODE -ne 0) { throw "win_vm_lbbdsa.exe failed with exit code $LASTEXITCODE" }
 
           Write-Host "=== Phase 2: Live YomiTanDesktop.exe Launch, Win32 Telemetry & Clean Teardown ==="
