@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YomiTanDesktop — Yomitan 26.11.10.0</title>
+    <link rel="icon" type="image/png" href="/images/icon32.png" sizes="32x32">
+    <script src="/desktop/yomitan-desktop-shim.js"></script>
+    <link rel="stylesheet" href="/css/material.css">
+    <link rel="stylesheet" href="/css/settings.css">
+    <link rel="stylesheet" href="/desktop/desktop-shell.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <img src="/images/icon32.png" alt="Yomitan" class="brand-icon">
+            <span class="brand-title">Yomitan Desktop</span>
+            <span class="brand-badge">v26.11.10.0</span>
+        </div>
+        <nav class="tabs" role="tablist">
+            <button class="tab-btn active" data-tab="search" role="tab" aria-selected="true">Search</button>
+            <button class="tab-btn" data-tab="settings" role="tab" aria-selected="false">Settings &amp; Dictionaries</button>
+            <button class="tab-btn" data-tab="ocr" role="tab" aria-selected="false">Desktop OCR &amp; Tray</button>
+        </nav>
+        <div class="status-pills">
+            <span id="pill-backend" class="pill pill-warn">Backend: Booting…</span>
+            <span id="pill-ocr" class="pill pill-info">OCR: Checking…</span>
+        </div>
+    </header>
+
+    <main class="workspace">
+        <section id="panel-search" class="panel active">
+            <iframe id="frame-search" class="yomi-frame" src="about:blank" title="Yomitan Search"></iframe>
+        </section>
+
+        <section id="panel-settings" class="panel">
+            <iframe id="frame-settings" class="yomi-frame" src="about:blank" title="Yomitan Settings"></iframe>
+        </section>
+
+        <section id="panel-ocr" class="panel ocr-panel">
+            <div class="ocr-grid">
+                <div class="settings-group card">
+                    <h2>Hybrid Multi-Model Neural OCR Suite (100% Offline, 0 MB VRAM)</h2>
+                    <p class="desc">
+                        Combines <strong>PP-OCRv6</strong> (34.5M medium), <strong>NDLOCR-Lite v2</strong> (PARSeq), <strong>PP-OCRv4-Japan</strong> (DBNet + SVTR/CTC), <strong>MeikiOCR</strong> (int32-fixed Det + H/V Rec), <strong>Manga-OCR INT8</strong> (ViT + Japanese BERT), and <strong>Windows 11 WinRT OCR</strong> with live 6-model neural consensus voting.
+                    </p>
+                    <div class="status-row">
+                        <span>Ensemble Status:</span>
+                        <strong id="meiki-status">Checking offline neural models…</strong>
+                    </div>
+                    <div class="status-row">
+                        <span>Bundled Engines:</span>
+                        <strong id="hybrid-engines-list">PP-OCRv6 · PP-OCRv4-Japan · MeikiOCR · Manga-OCR INT8 · WinRT</strong>
+                    </div>
+                    <div class="progress-wrap" id="meiki-progress-wrap" hidden>
+                        <div class="progress-track">
+                            <div class="progress-fill" id="meiki-progress-fill" style="width: 0%"></div>
+                        </div>
+                        <div class="progress-text" id="meiki-progress-text">Preparing…</div>
+                    </div>
+                    <div class="btn-row">
+                        <button id="btn-install-meiki" class="btn btn-primary">Verify / Repair Offline OCR Pack</button>
+                        <button id="btn-test-popup" class="btn">Test Floating Popup (寒い / 買いましょう)</button>
+                    </div>
+                    <div class="field-row">
+                        <label for="sel-ocr-engine">Active OCR Pipeline</label>
+                        <select id="sel-ocr-engine">
+                            <option value="hybrid">Hybrid Ensemble (All 6 Models — Recommended)</option>
+                            <option value="ppocr5">PP-OCRv6 Only (Latest CJK/Japanese)</option>
+                            <option value="ppocr">PP-OCRv4-Japan Only (DBNet + SVTR/CTC)</option>
+                            <option value="meiki">MeikiOCR Only (Det + H/V Rec)</option>
+                            <option value="manga">Manga-OCR INT8 Only (ViT + Japanese BERT)</option>
+                            <option value="winrt">Windows 11 WinRT OCR Only</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="settings-group card">
+                    <h2>Yomitan-Synced Scanning &amp; Window Behavior</h2>
+                    <p class="desc">
+                        Scan length, theme, popup size, and modifier automatically import from your <strong>Yomitan Settings</strong> tab.
+                    </p>
+                    <div class="status-row">
+                        <span>Imported Yomitan Config:</span>
+                        <strong id="yomi-sync-summary">Waiting for Yomitan Settings…</strong>
+                    </div>
+                    <div class="field-row">
+                        <label for="sel-scan-hotkey">Under-Cursor OCR Hotkey (Hold &amp; Hover)</label>
+                        <select id="sel-scan-hotkey">
+                            <option value="Shift">Shift</option>
+                            <option value="Alt">Alt</option>
+                            <option value="Ctrl">Ctrl</option>
+                            <option value="Win">Win</option>
+                        </select>
+                    </div>
+                    <div class="field-row">
+                        <label for="sel-manual-hotkey">Manual Box Scan (Drag: Space/Right-Click · Rotate: Wheel / Q / E)</label>
+                        <select id="sel-manual-hotkey">
+                            <option value="M">M (Shift + M)</option>
+                            <option value="Alt">Alt (Shift + Alt)</option>
+                            <option value="Ctrl">Ctrl (Shift + Ctrl)</option>
+                        </select>
+                    </div>
+                    <div class="field-row">
+                        <label for="sel-multiline-hotkey">Memorize Line Hotkey (Multi-Line Append until Popup &times;)</label>
+                        <select id="sel-multiline-hotkey">
+                            <option value="Space">Space (Recommended)</option>
+                            <option value="Tab">Tab</option>
+                            <option value="C">C</option>
+                            <option value="L">L</option>
+                        </select>
+                    </div>
+                    <div class="check-row">
+                        <label>
+                            <input type="checkbox" id="chk-close-to-tray" checked>
+                            <span>Close to System Tray (clicking × minimizes to tray instead of exiting)</span>
+                        </label>
+                    </div>
+                    <div class="check-row">
+                        <label>
+                            <input type="checkbox" id="chk-block-english" checked>
+                            <span>Strictly block non-Japanese / English-only OCR hits</span>
+                        </label>
+                    </div>
+                    <div class="check-row">
+                        <label>
+                            <input type="checkbox" id="chk-context-okurigana" checked>
+                            <span>Yomitan Okurigana Word Scanning (match full Kanji + surrounding Kana)</span>
+                        </label>
+                    </div>
+                    <div class="check-row">
+                        <label>
+                            <input type="checkbox" id="chk-remember-popup-pos">
+                            <span>Remember last pop-up window position</span>
+                        </label>
+                    </div>
+                    <div class="check-row">
+                        <label>
+                            <input type="checkbox" id="chk-scan-romaji">
+                            <span>Enable Smart Romaji / English-script scanning (verified Japanese Romaji only)</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="settings-group card">
+                    <h2>Offline Japanese Audio (Windows 11 SAPI5 / OneCore TTS)</h2>
+                    <p class="desc">
+                        Plays natural offline Japanese pronunciation directly from Windows 11's native Japanese voice whenever you click a speaker icon in Yomitan.
+                    </p>
+                    <div class="status-row">
+                        <span>Active Voice:</span>
+                        <strong id="tts-voice-name">Detecting…</strong>
+                    </div>
+                    <div class="btn-row">
+                        <button id="btn-test-tts" class="btn">Test Offline Voice (「寒いですね」)</button>
+                    </div>
+                </div>
+
+                <div class="settings-group card">
+                    <h2>Live OCR &amp; Native Bridge Diagnostics</h2>
+                    <pre id="diag-log" class="diag-log">Waiting for C++23 native bridge…</pre>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script type="module" src="/desktop/desktop-shell.js"></script>
+</body>
+</html>

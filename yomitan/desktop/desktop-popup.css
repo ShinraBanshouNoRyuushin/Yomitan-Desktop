@@ -1,0 +1,174 @@
+* { box-sizing: border-box; }
+
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--background-color);
+    color: var(--text-color);
+    border: 1px solid var(--separator-color1);
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+}
+
+.drag-bar {
+    height: 30px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px 0 10px;
+    background-color: var(--background-color-light);
+    border-bottom: 1px solid var(--separator-color1);
+    user-select: none;
+    cursor: move;
+}
+
+.drag-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.drag-icon {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+}
+
+.drag-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-color);
+    white-space: nowrap;
+}
+
+.ocr-badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background-color: var(--accent-color-transparent25);
+    color: var(--accent-color);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 220px;
+}
+
+.drag-right {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+}
+
+.nav-btn, .close-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-color-light1);
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
+
+.nav-btn:hover, .close-btn:hover {
+    background-color: var(--background-color-dark1);
+    color: var(--text-color);
+}
+
+.recognized-bar {
+    flex-shrink: 0;
+    padding: 5px 10px;
+    background-color: var(--background-color-light);
+    border-bottom: 1px solid var(--separator-color1);
+    font-size: 12px;
+}
+
+.rec-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.recognized-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-color);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    user-select: text;
+}
+
+.rec-btn {
+    flex-shrink: 0;
+    border: 1px solid var(--separator-color1);
+    background-color: var(--background-color);
+    color: var(--text-color);
+    border-radius: 4px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.rec-btn:hover {
+    background-color: var(--background-color-dark1);
+}
+
+.rec-btn-primary {
+    background-color: var(--accent-color-transparent25);
+    color: var(--accent-color);
+    border-color: var(--accent-color-lighter);
+}
+
+.translation-result {
+    margin-top: 4px;
+    padding: 4px 7px;
+    border-radius: 4px;
+    background-color: var(--background-color);
+    border: 1px solid var(--separator-color1);
+    color: var(--text-color);
+    font-size: 12px;
+    line-height: 1.35;
+    user-select: text;
+}
+
+.popup-frame {
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    border: none;
+    display: block;
+    background-color: var(--background-color);
+}
+
+/* Always-on-top edge & corner resize handles overlaying the iframe */
+.resize-handle { position: fixed; z-index: 99999; background: transparent; }
+.resize-n { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.resize-s { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.resize-e { top: 10px; bottom: 10px; right: 0; width: 6px; cursor: ew-resize; }
+.resize-w { top: 10px; bottom: 10px; left: 0; width: 6px; cursor: ew-resize; }
+.resize-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.resize-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.resize-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.resize-se {
+    bottom: 0; right: 0; width: 16px; height: 16px; cursor: nwse-resize;
+    background: linear-gradient(135deg, transparent 50%, rgba(148,163,184,0.55) 50%, rgba(148,163,184,0.55) 62%, transparent 62%, transparent 74%, rgba(148,163,184,0.55) 74%, rgba(148,163,184,0.55) 86%, transparent 86%);
+    border-bottom-right-radius: 8px;
+}

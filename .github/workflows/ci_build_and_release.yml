@@ -1,0 +1,162 @@
+name: Windows Native Build, Live LBBDSA & Permanent Release
+
+on:
+  push:
+    branches: [ master, Master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout Yomitan-Desktop
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 MinGW-w64 (C++23)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Fetch Permanent Offline Models Bundle (models-cache)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path _cache | Out-Null
+          gh release download models-cache `
+            --pattern "YomiTanDesktop_OfflineModels_Bundle.zip" `
+            --dir _cache --clobber
+          Expand-Archive -Path _cache/YomiTanDesktop_OfflineModels_Bundle.zip -DestinationPath . -Force
+          Remove-Item -Recurse -Force _cache
+          Write-Host "Offline models & WebView2Loader.dll restored:"
+          Get-ChildItem offline_models | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Compile YomiTanDesktop.exe & Native Windows LBBDSA Harness (C++23)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          windres src/app_icon.rc -O coff -o build/app_icon.res
+
+          g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter \
+            -DUNICODE -D_UNICODE \
+            -Isrc -Ideps/webview2/build/native/include -Ithird_party/onnxruntime \
+            src/main.cpp src/webview_host.cpp src/overlay_window.cpp src/screen_capture.cpp \
+            src/core/*.cpp build/app_icon.res \
+            -mwindows -municode -static -static-libgcc -static-libstdc++ \
+            -lole32 -loleaut32 -luuid -lshell32 -lgdi32 -luser32 -lwinhttp -lruntimeobject -lshlwapi \
+            -o build/YomiTanDesktop.exe
+
+          g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter \
+            -DUNICODE -D_UNICODE \
+            -Isrc -Ithird_party/onnxruntime \
+            tests/win_vm_lbbdsa.cpp src/core/*.cpp \
+            -static -static-libgcc -static-libstdc++ \
+            -lole32 -loleaut32 -luuid -lshell32 -lgdi32 -luser32 -lwinhttp -lruntimeobject -lshlwapi -lpsapi \
+            -o build/win_vm_lbbdsa.exe
+
+          ls -lh build/YomiTanDesktop.exe build/win_vm_lbbdsa.exe
+
+      - name: Run Native Windows VM LBBDSA Verification & Live Process Telemetry
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path build/lbbdsa_stage | Out-Null
+          Copy-Item build/YomiTanDesktop.exe build/lbbdsa_stage/
+          Copy-Item WebView2Loader.dll build/lbbdsa_stage/
+          Copy-Item -Recurse offline_models build/lbbdsa_stage/
+          Copy-Item -Recurse yomitan build/lbbdsa_stage/
+          Copy-Item -Recurse fonts build/lbbdsa_stage/
+
+          Write-Host "=== Phase 1: Native Windows C++23 Model/Contour/Romaji/Memory LBBDSA ==="
+          & .\build\win_vm_lbbdsa.exe (Resolve-Path .\build\lbbdsa_stage).Path | Tee-Object -FilePath build/lbbdsa_windows_report.txt
+          if ($LASTEXITCODE -ne 0) { throw "win_vm_lbbdsa.exe failed with exit code $LASTEXITCODE" }
+
+          Write-Host "=== Phase 2: Live YomiTanDesktop.exe Launch, Win32 Telemetry & Clean Teardown ==="
+          $isoAppData = Join-Path $env:TEMP "yomi_ci_isolated_appdata"
+          if (Test-Path $isoAppData) { Remove-Item -Recurse -Force $isoAppData }
+          New-Item -ItemType Directory -Force -Path $isoAppData | Out-Null
+
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Resolve-Path .\build\lbbdsa_stage\YomiTanDesktop.exe).Path
+          $psi.WorkingDirectory = (Resolve-Path .\build\lbbdsa_stage).Path
+          $psi.UseShellExecute = $false
+          $psi.EnvironmentVariables["LOCALAPPDATA"] = $isoAppData
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          Start-Sleep -Seconds 6
+
+          $alive = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+          if (-not $alive) { throw "YomiTanDesktop.exe exited prematurely during Windows VM launch!" }
+          $wsMiB = [Math]::Round($alive.WorkingSet64 / 1MB, 2)
+          $pmMiB = [Math]::Round($alive.PrivateMemorySize64 / 1MB, 2)
+          $summary = "[LIVE_WIN_VM] PID=$($alive.Id) Alive=True WorkingSet=${wsMiB}MiB PrivateBytes=${pmMiB}MiB Threads=$($alive.Threads.Count) Handles=$($alive.HandleCount) Title='$($alive.MainWindowTitle)'"
+          Write-Host $summary
+          Add-Content -Path build/lbbdsa_windows_report.txt -Value $summary
+
+          # Clean process-tree teardown (strict anti-spam / zero lingering processes)
+          & taskkill /F /T /PID $proc.Id | Out-Null
+          Start-Sleep -Seconds 2
+          $lingering = @(Get-Process -Name "YomiTanDesktop" -ErrorAction SilentlyContinue)
+          if ($lingering.Count -ne 0) { throw "Lingering YomiTanDesktop processes detected: $($lingering.Count)" }
+          $teardown = "[TEARDOWN] Clean process-tree termination verified (0 lingering YomiTanDesktop processes)."
+          Write-Host $teardown
+          Add-Content -Path build/lbbdsa_windows_report.txt -Value $teardown
+
+          Remove-Item -Recurse -Force $isoAppData -ErrorAction SilentlyContinue
+
+      - name: Package Verified Offline Win64 Release & SHA256SUMS
+        run: |
+          $ver = (Get-Content VERSION -Raw).Trim()
+          $pkgDir = "build/release_pkg"
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          Copy-Item build/YomiTanDesktop.exe $pkgDir/
+          Copy-Item WebView2Loader.dll $pkgDir/
+          Copy-Item -Recurse offline_models $pkgDir/
+          Copy-Item -Recurse yomitan $pkgDir/
+          Copy-Item -Recurse fonts $pkgDir/
+          Copy-Item README.md $pkgDir/
+          Copy-Item LICENSE $pkgDir/
+
+          $zipName = "YomiTanDesktop_v${ver}_HybridOCR_Offline_Win64.zip"
+          $zipPath = "build/$zipName"
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          Compress-Archive -Path "$pkgDir/*" -DestinationPath $zipPath -CompressionLevel Optimal
+
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLower()
+          "$hash  $zipName" | Out-File -FilePath build/SHA256SUMS.txt -Encoding ascii
+          Write-Host "Packaged: $zipPath ($((Get-Item $zipPath).Length) bytes) SHA256=$hash"
+          echo "RELEASE_TAG=v$ver" >> $env:GITHUB_ENV
+          echo "ZIP_PATH=$zipPath" >> $env:GITHUB_ENV
+
+      - name: Publish Permanent GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $notes = @"
+          ## YomiTanDesktop $tag — Native Windows 11 C++23 Hybrid OCR Edition
+
+          Built and verified natively on **GitHub Actions `windows-latest`** with live Win32 memory telemetry, 6-model 0 MB VRAM ONNX OCR warmup, Real-ESRGAN x4v3 CPU super-resolution, pinnacle 1px stroke contours, and clean process-tree teardown.
+
+          ### Perpetual One-Liner Windows Download (PowerShell)
+          ``````powershell
+          `$r = Invoke-RestMethod 'https://api.github.com/repos/EienNoRyu/Yomitan-Desktop/releases/latest'; `$a = `$r.assets | Where-Object { `$_.name -like 'YomiTanDesktop_*_HybridOCR_Offline_Win64.zip' } | Select-Object -First 1; `$z = Join-Path `$env:TEMP `$a.name; Invoke-WebRequest -Uri `$a.browser_download_url -OutFile `$z; Expand-Archive -Path `$z -DestinationPath "`$PWD\YomiTanDesktop_Latest" -Force; Remove-Item `$z -Force; Write-Host "Ready (`$(`$r.tag_name)): `$PWD\YomiTanDesktop_Latest\YomiTanDesktop.exe" -ForegroundColor Green
+          ``````
+          "@
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $env:ZIP_PATH build/SHA256SUMS.txt build/lbbdsa_windows_report.txt --clobber
+          } else {
+            gh release create $tag $env:ZIP_PATH build/SHA256SUMS.txt build/lbbdsa_windows_report.txt `
+              --title "YomiTanDesktop $tag (Hybrid 6-Model 0-VRAM Offline Win64)" `
+              --notes $notes
+          }

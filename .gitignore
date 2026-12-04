@@ -1,0 +1,29 @@
+# Build outputs & local caches
+build/
+out/
+dist/
+*.exe
+*.obj
+*.o
+*.res
+*.pdb
+*.log
+*.zip
+*.zip.*
+*.rar
+
+# Heavy offline ONNX neural models (cached permanently in GitHub pre-release `models-cache`)
+offline_models/
+WebView2Loader.dll
+WebView2Data/
+
+# Credentials & local user runtime state (NEVER commit!)
+github_token*.json
+token.json
+vault_config.json
+rclone.conf
+desktop_prefs.json
+.env
+*.key
+*.pem
+__pycache__/

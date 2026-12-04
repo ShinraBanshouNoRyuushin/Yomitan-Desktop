@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yomitan Popup</title>
+    <script src="/desktop/yomitan-desktop-shim.js"></script>
+    <link rel="stylesheet" href="/css/material.css">
+    <link rel="stylesheet" href="/css/settings.css">
+    <link rel="stylesheet" href="/desktop/desktop-popup.css">
+</head>
+<body>
+    <div id="drag-bar" class="drag-bar" title="Drag to move popup · Drag edges/corners to resize">
+        <div class="drag-left">
+            <img src="/images/icon16.png" alt="" class="drag-icon">
+            <span class="drag-title">Yomitan</span>
+            <span id="ocr-badge" class="ocr-badge">OCR</span>
+        </div>
+        <div class="drag-right">
+            <button id="btn-nav-back" class="nav-btn" title="Back" aria-label="Back">&#8592;</button>
+            <button id="btn-nav-fwd" class="nav-btn" title="Forward" aria-label="Forward">&#8594;</button>
+            <button id="btn-close-popup" class="close-btn" title="Close (Esc)" aria-label="Close">&times;</button>
+        </div>
+    </div>
+    <div id="recognized-bar" class="recognized-bar" hidden>
+        <div class="rec-top">
+            <span id="recognized-text" class="recognized-text" lang="ja"></span>
+            <button id="btn-speak-rec" class="rec-btn" title="Play pronunciation" aria-label="Speak">&#128266;</button>
+            <button id="btn-translate-rec" class="rec-btn rec-btn-primary" title="Translate full recognized text">Translate</button>
+        </div>
+        <div id="translation-result" class="translation-result" hidden></div>
+    </div>
+    <iframe id="popup-frame" class="popup-frame" src="about:blank" title="Yomitan Dictionary Popup"></iframe>
+
+    <!-- Always-on-top edge & corner resize handles overlaying the iframe so popup scaling works everywhere -->
+    <div class="resize-handle resize-n" data-dir="n"></div>
+    <div class="resize-handle resize-s" data-dir="s"></div>
+    <div class="resize-handle resize-e" data-dir="e"></div>
+    <div class="resize-handle resize-w" data-dir="w"></div>
+    <div class="resize-handle resize-nw" data-dir="nw"></div>
+    <div class="resize-handle resize-ne" data-dir="ne"></div>
+    <div class="resize-handle resize-sw" data-dir="sw"></div>
+    <div class="resize-handle resize-se" data-dir="se" title="Drag to scale popup"></div>
+
+    <script src="/desktop/desktop-popup.js"></script>
+</body>
+</html>
