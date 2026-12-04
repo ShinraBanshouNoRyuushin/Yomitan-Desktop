@@ -17,8 +17,13 @@ jobs:
         shell: pwsh
 
     steps:
-      - name: Checkout Yomitan-Desktop
-        uses: actions/checkout@v4
+      - name: Checkout Yomitan-Desktop (SHA-256 Git native clone)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $b64 = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$($env:GH_TOKEN)"))
+          git -c "http.extraheader=AUTHORIZATION: basic $b64" clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
+          git log -1 --oneline
 
       - name: Setup MSYS2 MinGW-w64 (C++23)
         uses: msys2/setup-msys2@v2
