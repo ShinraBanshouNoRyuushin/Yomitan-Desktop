@@ -48,17 +48,17 @@ static void log_win_mem(const char* stage) {
     if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
         double ws_mb = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
         double priv_mb = static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
-        std::cout << "[WIN_MEM] " << stage << " -> WorkingSet=" << ws_mb << " MiB, PrivateBytes=" << priv_mb << " MiB, VRAM=0 MiB (CPU-only ONNX)\n";
+        std::cout << "[WIN_MEM] " << stage << " -> WorkingSet=" << ws_mb << " MiB, PrivateBytes=" << priv_mb << " MiB, VRAM=0 MiB (CPU-only ONNX)\n" << std::flush;
     }
 #else
-    std::cout << "[MEM] " << stage << "\n";
+    std::cout << "[MEM] " << stage << "\n" << std::flush;
 #endif
 }
 
 int main(int argc, char** argv) {
     std::filesystem::path data_dir = (argc > 1) ? std::filesystem::path(argv[1]) : std::filesystem::current_path();
-    std::cout << "=== YomiTanDesktop Native Windows VM LBBDSA Verification ===\n";
-    std::cout << "Data dir: " << data_dir.string() << "\n";
+    std::cout << "=== YomiTanDesktop Native Windows VM LBBDSA Verification ===\n" << std::flush;
+    std::cout << "Data dir: " << data_dir.string() << "\n" << std::flush;
     log_win_mem("startup");
 
     // 1. Inspect all 6 offline OCR models + ONNX Runtime DLL presence
@@ -68,9 +68,9 @@ int main(int argc, char** argv) {
               << " ndlocr2=" << st.ndlocr2_ready
               << " ppocr4=" << st.ppocr_ready
               << " meiki=" << st.meiki_ready
-              << " manga=" << st.manga_ready << "\n";
+              << " manga=" << st.manga_ready << "\n" << std::flush;
     assert(st.ort_dll_ready && st.ppocr6_ready && st.ndlocr2_ready && st.ppocr_ready && st.meiki_ready && st.manga_ready);
-    std::cout << "[PASS] All 5 bundled ONNX OCR models + onnxruntime.dll verified present.\n";
+    std::cout << "[PASS] All 5 bundled ONNX OCR models + onnxruntime.dll verified present.\n" << std::flush;
 
     // 2. Real-ESRGAN General x4v3 CPU Upscaler live native Windows inference test
     yomi::sr::NeuralUpscaler upscaler;
@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     auto t1 = std::chrono::steady_clock::now();
     double up_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
     assert(up_img.width == 96 && up_img.height == 96 && !up_img.pixels.empty());
-    std::cout << "[PASS] Real-ESRGAN x4v3 native Windows CPU upscale (48x48 -> " << up_img.width << "x" << up_img.height << ") in " << up_ms << " ms.\n";
+    std::cout << "[PASS] Real-ESRGAN x4v3 native Windows CPU upscale (48x48 -> " << up_img.width << "x" << up_img.height << ") in " << up_ms << " ms.\n" << std::flush;
     log_win_mem("post_esrgan");
 
     // 3. Pinnacle adaptive Otsu + MAD stroke-hugging contour extraction (noisy + bordered)
@@ -123,13 +123,13 @@ int main(int argc, char** argv) {
     size_t red_px = 0;
     for (uint8_t v : mask.mask) if (v) ++red_px;
     assert(red_px >= 60 && red_px <= 400);
-    std::cout << "[PASS] Pinnacle 4-connected 1px stroke contour extracted (" << red_px << " red px, 0 border bleed).\n";
+    std::cout << "[PASS] Pinnacle 4-connected 1px stroke contour extracted (" << red_px << " red px, 0 border bleed).\n" << std::flush;
 
     // 4. Multi-line memorization overlap deduplication (dense horizontal & vertical)
     assert(append_dedup_utf8("登場から", "ら3期で") == "登場から3期で");
     assert(append_dedup_utf8("はじめて明ら", "明らかに") == "はじめて明らかに");
     assert(append_dedup_utf8("吾輩は猫である", "名前はまだ無い") == "吾輩は猫である名前はまだ無い");
-    std::cout << "[PASS] Dense multi-line overlap deduplication verified.\n";
+    std::cout << "[PASS] Dense multi-line overlap deduplication verified.\n" << std::flush;
 
     // 5. Smart Romaji phonotactics & English stopword gate
     const std::vector<std::string> romaji_ok = {"taberu", "nihongo", "sensei", "arigatou", "konnichiwa", "shinkansen", "kanji", "sakura"};
@@ -142,13 +142,13 @@ int main(int argc, char** argv) {
         auto r = yomi::romaji::extract_romaji_word_from_line(w, 0);
         assert(!r.is_romaji);
     }
-    std::cout << "[PASS] Smart Romaji phonotactics & English rejection verified (" << romaji_ok.size() << " Romaji accepted, " << english_no.size() << " English rejected).\n";
+    std::cout << "[PASS] Smart Romaji phonotactics & English rejection verified (" << romaji_ok.size() << " Romaji accepted, " << english_no.size() << " English rejected).\n" << std::flush;
 
     // 6. Warmup real HybridOcrEngine on Windows CPU (0 MB VRAM)
     yomi::ocr::HybridOcrEngine hybrid(data_dir);
     hybrid.warmup_all();
     log_win_mem("post_6model_warmup");
-    std::cout << "[PASS] 6-Model HybridOcrEngine native Windows CPU warmup complete.\n";
-    std::cout << "=== ALL NATIVE WINDOWS VM LBBDSA CHECKS PASSED (0 DEFECTS) ===\n";
+    std::cout << "[PASS] 6-Model HybridOcrEngine native Windows CPU warmup complete.\n" << std::flush;
+    std::cout << "=== ALL NATIVE WINDOWS VM LBBDSA CHECKS PASSED (0 DEFECTS) ===\n" << std::flush;
     return 0;
 }

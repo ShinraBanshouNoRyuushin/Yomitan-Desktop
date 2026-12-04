@@ -79,6 +79,7 @@ jobs:
           Copy-Item build/win_vm_lbbdsa.exe build/lbbdsa_stage/
           Copy-Item WebView2Loader.dll build/lbbdsa_stage/
           Copy-Item -Recurse offline_models build/lbbdsa_stage/
+          Copy-Item -Recurse offline_models build/lbbdsa_stage/models
           Copy-Item -Recurse yomitan build/lbbdsa_stage/
           Copy-Item -Recurse fonts build/lbbdsa_stage/
 
