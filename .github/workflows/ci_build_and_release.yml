@@ -159,11 +159,17 @@ jobs:
           `$r = Invoke-RestMethod 'https://api.github.com/repos/EienNoRyu/Yomitan-Desktop/releases/latest'; `$a = `$r.assets | Where-Object { `$_.name -like 'YomiTanDesktop_*_HybridOCR_Offline_Win64.zip' } | Select-Object -First 1; `$z = Join-Path `$env:TEMP `$a.name; Invoke-WebRequest -Uri `$a.browser_download_url -OutFile `$z; Expand-Archive -Path `$z -DestinationPath "`$PWD\YomiTanDesktop_Latest" -Force; Remove-Item `$z -Force; Write-Host "Ready (`$(`$r.tag_name)): `$PWD\YomiTanDesktop_Latest\YomiTanDesktop.exe" -ForegroundColor Green
           ``````
           "@
+          $issueLines = gh issue list --state all --limit 25 --json number,title,state --jq '.[] | "- #\(.number) [\(.state)] \(.title)"' 2>$null
+          if ($issueLines) {
+            $notes = $notes + "`n`n### Tracked GitHub Issues`n" + ($issueLines -join "`n")
+          }
+          $notes | Out-File -FilePath build/release_notes.md -Encoding utf8
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $env:ZIP_PATH build/SHA256SUMS.txt build/lbbdsa_windows_report.txt --clobber
+            gh release edit $tag --notes-file build/release_notes.md
           } else {
             gh release create $tag $env:ZIP_PATH build/SHA256SUMS.txt build/lbbdsa_windows_report.txt `
               --title "YomiTanDesktop $tag (Hybrid 6-Model 0-VRAM Offline Win64)" `
-              --notes $notes
+              --notes-file build/release_notes.md
           }
