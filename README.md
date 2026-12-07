@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EienNoRyu/Yomitan-Desktop/actions/workflows/ci_build_and_release.yml"><img src="https://github.com/EienNoRyu/Yomitan-Desktop/actions/workflows/ci_build_and_release.yml/badge.svg" alt="Windows CI & LBBDSA"/></a>
-  <a href="https://github.com/EienNoRyu/Yomitan-Desktop/releases/latest"><img src="https://img.shields.io/github/v/release/EienNoRyu/Yomitan-Desktop?color=38bdf8&label=Latest%20Release" alt="Latest Release"/></a>
+  <a href="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/actions/workflows/ci_build_and_release.yml"><img src="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/actions/workflows/ci_build_and_release.yml/badge.svg" alt="Windows CI & LBBDSA"/></a>
+  <a href="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/latest"><img src="https://img.shields.io/github/v/release/ShinraBanshouNoRyuushin/Yomitan-Desktop?color=38bdf8&label=Latest%20Release" alt="Latest Release"/></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078d4" alt="Windows 11 x64"/>
   <img src="https://img.shields.io/badge/Standard-C%2B%2B23-6366f1" alt="C++23"/>
   <img src="https://img.shields.io/badge/VRAM-0%20MB%20(CPU%20ONNX)-10b981" alt="0 MB VRAM"/>
@@ -20,7 +20,7 @@
 Paste this into **Windows PowerShell** — it dynamically resolves the latest verified Permanent Release from GitHub and extracts a complete, ready-to-run `YomiTanDesktop_Latest` folder (no version numbers to edit):
 
 ```powershell
-$r = Invoke-RestMethod 'https://api.github.com/repos/EienNoRyu/Yomitan-Desktop/releases/latest'; $a = $r.assets | Where-Object { $_.name -like 'YomiTanDesktop_*_HybridOCR_Offline_Win64.zip' } | Select-Object -First 1; $z = Join-Path $env:TEMP $a.name; Invoke-WebRequest -Uri $a.browser_download_url -OutFile $z; Expand-Archive -Path $z -DestinationPath "$PWD\YomiTanDesktop_Latest" -Force; Remove-Item $z -Force; Write-Host "Ready ($($r.tag_name)): $PWD\YomiTanDesktop_Latest\YomiTanDesktop.exe" -ForegroundColor Green
+$r = Invoke-RestMethod 'https://api.github.com/repos/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/latest'; $a = $r.assets | Where-Object { $_.name -like 'YomiTanDesktop_*_HybridOCR_Offline_Win64.zip' } | Select-Object -First 1; $z = Join-Path $env:TEMP $a.name; Invoke-WebRequest -Uri $a.browser_download_url -OutFile $z; Expand-Archive -Path $z -DestinationPath "$PWD\YomiTanDesktop_Latest" -Force; Remove-Item $z -Force; Write-Host "Ready ($($r.tag_name)): $PWD\YomiTanDesktop_Latest\YomiTanDesktop.exe" -ForegroundColor Green
 ```
 
 ---
