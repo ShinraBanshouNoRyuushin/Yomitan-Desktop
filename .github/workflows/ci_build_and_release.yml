@@ -156,7 +156,7 @@ jobs:
 
           ### Perpetual One-Liner Windows Download (PowerShell)
           ``````powershell
-          `$r = Invoke-RestMethod 'https://api.github.com/repos/EienNoRyu/Yomitan-Desktop/releases/latest'; `$a = `$r.assets | Where-Object { `$_.name -like 'YomiTanDesktop_*_HybridOCR_Offline_Win64.zip' } | Select-Object -First 1; `$z = Join-Path `$env:TEMP `$a.name; Invoke-WebRequest -Uri `$a.browser_download_url -OutFile `$z; Expand-Archive -Path `$z -DestinationPath "`$PWD\YomiTanDesktop_Latest" -Force; Remove-Item `$z -Force; Write-Host "Ready (`$(`$r.tag_name)): `$PWD\YomiTanDesktop_Latest\YomiTanDesktop.exe" -ForegroundColor Green
+          `$r = Invoke-RestMethod 'https://api.github.com/repos/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/latest'; `$a = `$r.assets | Where-Object { `$_.name -like 'YomiTanDesktop_*_HybridOCR_Offline_Win64.zip' } | Select-Object -First 1; `$z = Join-Path `$env:TEMP `$a.name; Invoke-WebRequest -Uri `$a.browser_download_url -OutFile `$z; Expand-Archive -Path `$z -DestinationPath "`$PWD\YomiTanDesktop_Latest" -Force; Remove-Item `$z -Force; Write-Host "Ready (`$(`$r.tag_name)): `$PWD\YomiTanDesktop_Latest\YomiTanDesktop.exe" -ForegroundColor Green
           ``````
           "@
           $issueLines = gh issue list --state all --limit 25 --json number,title,state --jq '.[] | "- #\(.number) [\(.state)] \(.title)"' 2>$null
