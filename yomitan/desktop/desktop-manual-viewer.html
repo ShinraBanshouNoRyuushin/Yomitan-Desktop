@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Manual Scan Image</title>
+<style>
+:root {
+    --bg: #111827; --bar: #1f2937; --border: #374151; --fg: #f3f4f6;
+    --btn: #283548; --btn-hover: #374151; --accent: #2563eb; --accent-hover: #1d4ed8;
+    --up-on: #059669; --up-on-hover: #047857;
+    --danger: #dc2626; --danger-hover: #b91c1c; --tip-bg: #030712;
+}
+html[data-theme="light"] {
+    --bg: #f3f4f6; --bar: #ffffff; --border: #d1d5db; --fg: #111827;
+    --btn: #f3f4f6; --btn-hover: #e5e7eb; --tip-bg: #111827;
+}
+* { box-sizing: border-box; user-select: none; }
+html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg); font-family: 'Segoe UI', system-ui, sans-serif;
+    display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px;
+}
+.toolbar {
+    height: 40px; min-height: 40px; padding: 0 8px; background: var(--bar);
+    border-bottom: 1px solid var(--border); display: flex; align-items: center;
+    justify-content: space-between; gap: 6px; cursor: grab;
+}
+.toolbar:active { cursor: grabbing; }
+.tb-group { display: flex; align-items: center; gap: 5px; }
+.tb-sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
+.icon-btn {
+    width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--btn); color: var(--fg); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; padding: 0;
+    transition: background 0.12s ease, border-color 0.12s ease;
+}
+.icon-btn:hover { background: var(--btn-hover); }
+.icon-btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.icon-btn.primary:hover { background: var(--accent-hover); }
+.icon-btn.active { background: var(--up-on); border-color: var(--up-on); color: #ffffff; }
+.icon-btn.active:hover { background: var(--up-on-hover); }
+.icon-btn.busy { opacity: 0.65; pointer-events: none; }
+.icon-btn.danger { background: transparent; border-color: transparent; color: #f87171; }
+.icon-btn.danger:hover { background: var(--danger); color: #ffffff; }
+.icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.angle-input {
+    width: 52px; height: 28px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--fg); font-size: 13px; font-weight: 600;
+    text-align: center; outline: none; user-select: text;
+}
+.angle-input:focus { border-color: var(--accent); }
+.deg-unit { font-size: 13px; font-weight: 600; opacity: 0.75; margin-left: -2px; }
+.zoom-pill {
+    min-width: 44px; height: 26px; padding: 0 6px; border-radius: 5px;
+    background: var(--bg); border: 1px solid var(--border);
+    font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+}
+.stage {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    overflow: auto; padding: 10px; background: var(--bg); position: relative;
+}
+canvas { display: block; image-rendering: auto; box-shadow: 0 4px 18px rgba(0,0,0,0.35); border-radius: 4px; }
+.upscale-status {
+    position: absolute; bottom: 8px; right: 10px; padding: 3px 8px; border-radius: 5px;
+    background: rgba(17, 24, 39, 0.85); color: #d1fae5; border: 1px solid #059669;
+    font-size: 11px; font-weight: 600; pointer-events: none; display: none;
+}
+.upscale-status.visible { display: block; }
+/* Custom 1-second delayed hover tooltip */
+.hover-tip {
+    position: fixed; z-index: 99999; pointer-events: none;
+    background: var(--tip-bg); color: #f9fafb; border: 1px solid #4b5563;
+    border-radius: 6px; padding: 4px 9px; font-size: 12px; font-weight: 500;
+    white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    opacity: 0; transition: opacity 0.12s ease;
+}
+.hover-tip.visible { opacity: 1; }
+</style>
+</head>
+<body>
+    <div id="toolbar" class="toolbar">
+        <div class="tb-group">
+            <button id="btn-rotate" class="icon-btn" data-tip="Rotate image (90° / 180° / 270° / 360°)" aria-label="Rotate image">
+                <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            </button>
+            <input id="angle-input" class="angle-input" type="text" inputmode="numeric" value="0" maxlength="4" aria-label="Rotation angle" data-tip="Custom rotation angle (integer degrees)">
+            <span class="deg-unit">&deg;</span>
+            <span class="tb-sep"></span>
+            <button id="btn-zoom-out" class="icon-btn" data-tip="Zoom out (-25%)" aria-label="Zoom out">
+                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+            </button>
+            <span id="zoom-pill" class="zoom-pill" data-tip="Current zoom level (click to reset to 100%)">100%</span>
+            <button id="btn-zoom-in" class="icon-btn" data-tip="Zoom in (+25%)" aria-label="Zoom in">
+                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+            </button>
+            <button id="btn-upscale" class="icon-btn" data-tip="AI Super-Resolution Upscale (Real-ESRGAN x4v3, 0 MB VRAM)" aria-label="AI Upscale">
+                <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>
+            </button>
+        </div>
+        <div class="tb-group">
+            <button id="btn-scan" class="icon-btn primary" data-tip="Send for scanning" aria-label="Send for scanning">
+                <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+            <button id="btn-close" class="icon-btn danger" data-tip="Close" aria-label="Close">
+                <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+    </div>
+    <div id="stage" class="stage">
+        <canvas id="img-canvas"></canvas>
+        <div id="upscale-status" class="upscale-status"></div>
+    </div>
+    <div id="hover-tip" class="hover-tip"></div>
+
+<script>
+(() => {
+    'use strict';
+    const toolbar = document.getElementById('toolbar');
+    const btnRotate = document.getElementById('btn-rotate');
+    const angleInput = document.getElementById('angle-input');
+    const btnZoomOut = document.getElementById('btn-zoom-out');
+    const btnZoomIn = document.getElementById('btn-zoom-in');
+    const zoomPill = document.getElementById('zoom-pill');
+    const btnUpscale = document.getElementById('btn-upscale');
+    const btnScan = document.getElementById('btn-scan');
+    const btnClose = document.getElementById('btn-close');
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('img-canvas');
+    const ctx = canvas.getContext('2d');
+    const hoverTip = document.getElementById('hover-tip');
+    const upscaleStatus = document.getElementById('upscale-status');
+
+    let origImg = null;
+    let upscaledImg = null;
+    let upscaleEnabled = false;
+    let upscaleBusy = false;
+    let currentAngle = 0;
+    let currentZoom = 1.0;
+    let tipTimer = null;
+
+    function postNative(payload) {
+        if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
+            window.chrome.webview.postMessage(JSON.stringify(payload));
+        }
+    }
+
+    function setStatus(msg) {
+        if (!msg) {
+            upscaleStatus.classList.remove('visible');
+            upscaleStatus.textContent = '';
+        } else {
+            upscaleStatus.textContent = msg;
+            upscaleStatus.classList.add('visible');
+        }
+    }
+
+    // Strictly 1-second hover delay tooltips that disappear immediately on mouseleave!
+    function hideTip() {
+        if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
+        hoverTip.classList.remove('visible');
+    }
+    for (const el of document.querySelectorAll('[data-tip]')) {
+        el.addEventListener('mouseenter', () => {
+            hideTip();
+            const label = el.getAttribute('data-tip') || '';
+            if (!label) return;
+            tipTimer = setTimeout(() => {
+                const r = el.getBoundingClientRect();
+                hoverTip.textContent = label;
+                hoverTip.classList.add('visible');
+                const tw = hoverTip.offsetWidth || 120;
+                const left = Math.max(6, Math.min(window.innerWidth - tw - 6, r.left + r.width / 2 - tw / 2));
+                hoverTip.style.left = `${left}px`;
+                hoverTip.style.top = `${r.bottom + 6}px`;
+            }, 1000);
+        });
+        el.addEventListener('mouseleave', hideTip);
+        el.addEventListener('mousedown', hideTip);
+    }
+
+    function activeImage() {
+        return (upscaleEnabled && upscaledImg) ? upscaledImg : origImg;
+    }
+
+    function renderRotated() {
+        const srcImg = activeImage();
+        if (!srcImg || !origImg) return;
+        const rad = (currentAngle * Math.PI) / 180;
+        const cos = Math.abs(Math.cos(rad));
+        const sin = Math.abs(Math.sin(rad));
+
+        // Base display dimensions follow original image * currentZoom so toggling AI Upscale keeps exact scale
+        // while backing canvas resolution uses the super-resolved pixels for razor-sharp zoomed text!
+        const ow = origImg.naturalWidth || origImg.width;
+        const oh = origImg.naturalHeight || origImg.height;
+        const baseDispW = Math.max(1, Math.ceil((ow * cos + oh * sin) * currentZoom));
+        const baseDispH = Math.max(1, Math.ceil((ow * sin + oh * cos) * currentZoom));
+
+        const sw = srcImg.naturalWidth || srcImg.width;
+        const sh = srcImg.naturalHeight || srcImg.height;
+        const srRatio = Math.max(1, sw / Math.max(1, ow));
+        const backingScale = Math.max(1, Math.min(4, Math.max(currentZoom, srRatio)));
+
+        const cw = Math.max(1, Math.ceil((ow * cos + oh * sin) * backingScale));
+        const ch = Math.max(1, Math.ceil((ow * sin + oh * cos) * backingScale));
+        canvas.width = cw;
+        canvas.height = ch;
+        canvas.style.width = `${baseDispW}px`;
+        canvas.style.height = `${baseDispH}px`;
+
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.save();
+        ctx.translate(cw / 2, ch / 2);
+        ctx.rotate(rad);
+        const drawW = ow * backingScale;
+        const drawH = oh * backingScale;
+        ctx.drawImage(srcImg, -drawW / 2, -drawH / 2, drawW, drawH);
+        ctx.restore();
+
+        zoomPill.textContent = `${Math.round(currentZoom * 100)}%`;
+        btnUpscale.classList.toggle('active', upscaleEnabled);
+    }
+
+    function requestUpscaleIfNeeded() {
+        if (!upscaleEnabled || upscaledImg || upscaleBusy || !origImg) return;
+        upscaleBusy = true;
+        btnUpscale.classList.add('busy');
+        setStatus('AI Upscaling (Real-ESRGAN x4v3)…');
+        postNative({ type: 'upscale_manual_viewer', scale: currentZoom > 2.2 ? 4 : 2 });
+    }
+
+    function setZoom(z) {
+        currentZoom = Math.max(0.25, Math.min(4.0, Math.round(z * 100) / 100));
+        if (upscaleEnabled && currentZoom > 1.0 && !upscaledImg) {
+            requestUpscaleIfNeeded();
+        }
+        renderRotated();
+    }
+
+    btnZoomIn.addEventListener('click', () => setZoom(currentZoom + 0.25));
+    btnZoomOut.addEventListener('click', () => setZoom(currentZoom - 0.25));
+    zoomPill.addEventListener('click', () => setZoom(1.0));
+
+    stage.addEventListener('wheel', (ev) => {
+        ev.preventDefault();
+        setZoom(currentZoom + (ev.deltaY < 0 ? 0.25 : -0.25));
+    }, { passive: false });
+
+    btnUpscale.addEventListener('click', () => {
+        upscaleEnabled = !upscaleEnabled;
+        btnUpscale.classList.toggle('active', upscaleEnabled);
+        if (upscaleEnabled) {
+            if (currentZoom <= 1.0) currentZoom = 2.0;
+            if (!upscaledImg) {
+                requestUpscaleIfNeeded();
+            } else {
+                setStatus('AI Upscaled (Real-ESRGAN x4v3)');
+            }
+        } else {
+            setStatus('');
+        }
+        renderRotated();
+    });
+
+    // Preset cycle: 90 -> 180 -> 270 -> 360 (0)
+    btnRotate.addEventListener('click', () => {
+        let next = 90;
+        const norm = ((currentAngle % 360) + 360) % 360;
+        if (norm < 90) next = 90;
+        else if (norm < 180) next = 180;
+        else if (norm < 270) next = 270;
+        else next = 360;
+        currentAngle = (next === 360) ? 0 : next;
+        angleInput.value = String(next);
+        renderRotated();
+    });
+
+    // Strict integer-only custom angle box
+    angleInput.addEventListener('input', () => {
+        const cleaned = angleInput.value.replace(/[^0-9-]/g, '').replace(/(?!^)-/g, '');
+        if (cleaned !== angleInput.value) { angleInput.value = cleaned; }
+        const val = parseInt(cleaned, 10);
+        if (!Number.isNaN(val)) {
+            currentAngle = val;
+            renderRotated();
+        }
+    });
+
+    btnScan.addEventListener('click', () => {
+        postNative({ type: 'scan_manual_viewer', angle: currentAngle, upscaled: upscaleEnabled });
+    });
+
+    const closeViewerNow = (ev) => {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        hideTip();
+        postNative({ type: 'close_manual_viewer' });
+    };
+    btnClose.addEventListener('mousedown', (ev) => { ev.stopPropagation(); });
+    btnClose.addEventListener('click', closeViewerNow);
+
+    toolbar.addEventListener('mousedown', (ev) => {
+        if (ev.button !== 0 || ev.target.closest('button, input, .zoom-pill')) return;
+        ev.preventDefault();
+        postNative({ type: 'drag_manual_viewer' });
+    });
+
+    window.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') postNative({ type: 'close_manual_viewer' });
+        else if (ev.key === '+' || ev.key === '=') setZoom(currentZoom + 0.25);
+        else if (ev.key === '-' || ev.key === '_') setZoom(currentZoom - 0.25);
+        else if (ev.key === '0') setZoom(1.0);
+    });
+
+    function loadImageDataUrl(dataUrl, theme) {
+        if (theme) document.documentElement.dataset.theme = theme;
+        currentAngle = 0;
+        currentZoom = 1.0;
+        upscaledImg = null;
+        upscaleBusy = false;
+        btnUpscale.classList.remove('busy');
+        setStatus(upscaleEnabled ? 'AI Upscaling (Real-ESRGAN x4v3)…' : '');
+        angleInput.value = '0';
+        const img = new Image();
+        img.onload = () => {
+            origImg = img;
+            renderRotated();
+            if (upscaleEnabled) requestUpscaleIfNeeded();
+        };
+        img.src = dataUrl;
+    }
+
+    function loadUpscaledDataUrl(dataUrl) {
+        upscaleBusy = false;
+        btnUpscale.classList.remove('busy');
+        if (!dataUrl) {
+            setStatus('Upscale fallback (standard zoom)');
+            return;
+        }
+        const img = new Image();
+        img.onload = () => {
+            upscaledImg = img;
+            setStatus('AI Upscaled (Real-ESRGAN x4v3)');
+            renderRotated();
+        };
+        img.src = dataUrl;
+    }
+
+    window.__yomiLoadManualImage = loadImageDataUrl;
+    window.__yomiLoadUpscaledImage = loadUpscaledDataUrl;
+
+    if (window.chrome && window.chrome.webview && typeof window.chrome.webview.addEventListener === 'function') {
+        window.chrome.webview.addEventListener('message', (ev) => {
+            let msg = ev.data;
+            if (typeof msg === 'string') {
+                try { msg = JSON.parse(msg); } catch (_) { return; }
+            }
+            if (!msg || typeof msg !== 'object') return;
+            if (msg.type === 'load_manual_image' && msg.dataUrl) {
+                loadImageDataUrl(msg.dataUrl, msg.theme);
+            } else if (msg.type === 'upscaled_manual_image') {
+                loadUpscaledDataUrl(msg.dataUrl || '');
+            } else if (msg.type === 'theme_changed' && msg.theme) {
+                document.documentElement.dataset.theme = msg.theme;
+            }
+        });
+    }
+})();
+</script>
+</body>
+</html>
