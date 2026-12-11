@@ -1,68 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="YomiTanDesktop C++23 Hybrid OCR Edition">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0b1220"/>
-      <stop offset="55%" stop-color="#111b33"/>
-      <stop offset="100%" stop-color="#1a1230"/>
+      <stop offset="0%" stop-color="#0E0B16"/>
+      <stop offset="100%" stop-color="#0d1117"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="50%" stop-color="#818cf8"/>
-      <stop offset="100%" stop-color="#f43f5e"/>
+    <linearGradient id="acc" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#A855F7"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#A855F7"/>
     </linearGradient>
-    <clipPath id="cardClip">
-      <rect x="0" y="0" width="1200" height="320" rx="20" ry="20"/>
-    </clipPath>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#ffffff" fill-opacity="0.08"/>
+    </pattern>
+    <style>
+      .sweep { animation: sweep 5.5s ease-in-out infinite; }
+      .pulse { animation: pulse 2.4s ease-in-out infinite; }
+      .orb { animation: orb 7s ease-in-out infinite; }
+      @keyframes sweep {
+        0%, 100% { transform: translateX(-180px); opacity: 0.25; }
+        50% { transform: translateX(920px); opacity: 0.85; }
+      }
+      @keyframes pulse {
+        0%, 100% { opacity: 0.45; }
+        50% { opacity: 1; }
+      }
+      @keyframes orb {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-8px); }
+      }
+    </style>
   </defs>
-  <g clip-path="url(#cardClip)">
-    <rect width="1200" height="320" fill="url(#bg)"/>
-    <circle cx="1050" cy="40" r="190" fill="#38bdf8" fill-opacity="0.08"/>
-    <circle cx="120" cy="300" r="170" fill="#f43f5e" fill-opacity="0.08"/>
-    <rect x="0" y="0" width="1200" height="5" fill="url(#accent)"/>
-
-    <!-- Left Column: Title, Subtitle & Tech Pills -->
-    <g transform="translate(52, 54)">
-      <rect x="0" y="0" width="214" height="28" rx="14" fill="#1e293b" stroke="#38bdf8" stroke-width="1"/>
-      <text x="107" y="19" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#7dd3fc">NATIVE WINDOWS 11 • C++23</text>
-
-      <text x="0" y="84" font-family="Segoe UI, Arial, sans-serif" font-size="52" font-weight="800" fill="#f8fafc" letter-spacing="-1">YomiTanDesktop</text>
-      <text x="0" y="122" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="500" fill="#cbd5e1">System-Wide Japanese Hover Dictionary &amp; 6-Model 0-VRAM Hybrid OCR</text>
-      <text x="0" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14.5" fill="#94a3b8">100% Official Yomitan 26.11.10.0 • Embedded WebView2 • Real-ESRGAN x4v3 CPU Upscaler</text>
-
-      <!-- Bottom Pills -->
-      <g transform="translate(0, 178)">
-        <rect x="0" y="0" width="136" height="32" rx="8" fill="#1e293b" stroke="#334155"/>
-        <text x="68" y="21" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#38bdf8">0 MB VRAM</text>
-
-        <rect x="148" y="0" width="168" height="32" rx="8" fill="#1e293b" stroke="#334155"/>
-        <text x="232" y="21" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#a5b4fc">100% Offline ONNX</text>
-
-        <rect x="328" y="0" width="184" height="32" rx="8" fill="#1e293b" stroke="#334155"/>
-        <text x="420" y="21" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#fda4af">1px Stroke Contours</text>
-      </g>
-    </g>
-
-    <!-- Right Column: 2x2 Metric Cards (strictly inside 1200x320) -->
-    <g transform="translate(730, 44)">
-      <rect x="0" y="0" width="205" height="106" rx="14" fill="#131e36" stroke="#2a3b5c" stroke-width="1.2"/>
-      <text x="18" y="34" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#94a3b8">OCR ENSEMBLE</text>
-      <text x="18" y="68" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="800" fill="#38bdf8">6 Models</text>
-      <text x="18" y="90" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#cbd5e1">PP-OCRv6 • NDLOCR • Manga</text>
-
-      <rect x="220" y="0" width="205" height="106" rx="14" fill="#131e36" stroke="#2a3b5c" stroke-width="1.2"/>
-      <text x="238" y="34" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#94a3b8">DICTIONARY CORE</text>
-      <text x="238" y="68" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="800" fill="#a5b4fc">v26.11.10</text>
-      <text x="238" y="90" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#cbd5e1">Official Yomitan Embedded</text>
-
-      <rect x="0" y="124" width="205" height="106" rx="14" fill="#131e36" stroke="#2a3b5c" stroke-width="1.2"/>
-      <text x="18" y="158" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#94a3b8">CAPTURE ROI</text>
-      <text x="18" y="192" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="800" fill="#34d399">1080×760</text>
-      <text x="18" y="214" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#cbd5e1">Full Vertical &amp; Horizontal</text>
-
-      <rect x="220" y="124" width="205" height="106" rx="14" fill="#131e36" stroke="#2a3b5c" stroke-width="1.2"/>
-      <text x="238" y="158" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#94a3b8">SUPER-RESOLUTION</text>
-      <text x="238" y="192" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="800" fill="#fb7185">ESRGAN 4×</text>
-      <text x="238" y="214" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#cbd5e1">CPU-Only Manual Zoom SR</text>
-    </g>
+  <rect width="1200" height="280" rx="18" fill="url(#bg)" stroke="#A855F7" stroke-opacity="0.32" stroke-width="1.5"/>
+  <rect width="1200" height="280" rx="18" fill="url(#grid)"/>
+  <rect x="0" y="0" width="320" height="3" fill="url(#acc)" class="sweep"/>
+  <g class="orb">
+    <circle cx="1060" cy="140" r="88" fill="#A855F7" fill-opacity="0.09"/>
+    <circle cx="1060" cy="140" r="54" fill="none" stroke="#A855F7" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="10 8"/>
+    <circle cx="1060" cy="140" r="18" fill="#A855F7" class="pulse"/>
   </g>
+  <circle cx="58" cy="56" r="5" fill="#A855F7" class="pulse"/>
+  <text x="74" y="61" fill="#A855F7" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="13" font-weight="700" letter-spacing="2">SHINRABANSHOUNORYUUSHIN</text>
+  <text x="54" y="128" fill="#f8fafc" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="44" font-weight="800">YomiTanDesktop</text>
+  <text x="54" y="168" fill="#cbd5e1" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="19" font-weight="500">System-wide Japanese hover dictionary for Windows 11.</text>
+  <rect x="54" y="198" width="660" height="40" rx="10" fill="#0f172a" stroke="#A855F7" stroke-opacity="0.4" stroke-width="1"/>
+  <text x="72" y="224" fill="#e2e8f0" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="15" font-weight="600">$ yomitan-desktop.exe   # hover anywhere</text>
 </svg>
