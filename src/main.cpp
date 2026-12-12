@@ -22,6 +22,9 @@
 #include "core/glyph_outline.hpp"
 #include "core/romaji.hpp"
 #include "core/upscaler.hpp"
+#include "core/native_text_reader.hpp"
+#include "core/media_sub_bridge.hpp"
+#include "core/ort_shared.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -74,6 +77,11 @@ struct DesktopPrefs {
     bool apply_font_all = false;
     std::string multiline_hotkey = "Space"; // "Space", "Tab", "C", "L"
     bool scan_romaji = false;               // Opt-in Smart Romaji / English-script scanning
+    bool native_text_first = true;          // Tier 0 UIA/IA2 in-process text extraction (<5ms)
+    bool media_sub_bridge = true;           // Tier 1 MPV Named Pipe + VLC UDP subtitle bridge
+    bool window_capture_first = true;       // PrintWindow(PW_RENDERFULLCONTENT) before GDI BitBlt
+    std::string compute_mode = "auto";      // "auto", "directml", "cpu_zero_vram"
+    bool setup_completed = false;           // First-run guided setup wizard state
 };
 
 struct OcrHitPayload {
@@ -332,12 +340,27 @@ std::string append_dedup_utf8(const std::string& base, const std::string& next) 
     return out;
 }
 
+int parse_fkey_vk(const std::string& name) {
+    if (name.size() >= 2 && name.size() <= 3 && (name[0] == 'F' || name[0] == 'f')) {
+        try {
+            int n = std::stoi(name.substr(1));
+            if (n >= 1 && n <= 12) return VK_F1 + (n - 1);
+        } catch (...) {}
+    }
+    return 0;
+}
+
 bool is_hotkey_vk_down(const std::string& name) {
     if (name == "Shift") return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     if (name == "Alt") return (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
     if (name == "Ctrl") return (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
     if (name == "Win") return ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+    if (name == "XButton1") return (GetAsyncKeyState(VK_XBUTTON1) & 0x8000) != 0;
+    if (name == "XButton2") return (GetAsyncKeyState(VK_XBUTTON2) & 0x8000) != 0;
+    if (name == "MButton") return (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0;
     if (name == "M") return (GetAsyncKeyState('M') & 0x8000) != 0;
+    int fvk = parse_fkey_vk(name);
+    if (fvk > 0) return (GetAsyncKeyState(fvk) & 0x8000) != 0;
     return false;
 }
 
@@ -351,6 +374,8 @@ bool vk_matches_hotkey(DWORD vk, const std::string& name) {
     if (name == "Tab") return vk == VK_TAB;
     if (name == "C") return vk == 'C';
     if (name == "L") return vk == 'L';
+    int fvk = parse_fkey_vk(name);
+    if (fvk > 0) return vk == static_cast<DWORD>(fvk);
     return false;
 }
 
@@ -386,6 +411,7 @@ public:
         return hybrid_ocr;
     }
     yomi::audio::OfflineTtsEngine tts;
+    yomi::media::MediaSubBridge media_bridge;
 
     std::mutex prefs_mu;
     DesktopPrefs prefs;
@@ -446,7 +472,13 @@ public:
             if (j.contains("applyFontAll")) prefs.apply_font_all = j["applyFontAll"].as_bool();
             if (j.contains("multilineHotkey")) prefs.multiline_hotkey = j["multilineHotkey"].as_string_or("Space");
             if (j.contains("scanRomaji")) prefs.scan_romaji = j["scanRomaji"].as_bool();
-            YOMI_INFO("PREFS", "Loaded persisted desktop_prefs.json (engine=" + prefs.ocr_engine + ")");
+            if (j.contains("nativeTextFirst")) prefs.native_text_first = j["nativeTextFirst"].as_bool();
+            if (j.contains("mediaSubBridge")) prefs.media_sub_bridge = j["mediaSubBridge"].as_bool();
+            if (j.contains("windowCaptureFirst")) prefs.window_capture_first = j["windowCaptureFirst"].as_bool();
+            if (j.contains("computeMode")) prefs.compute_mode = j["computeMode"].as_string_or("auto");
+            if (j.contains("setupCompleted")) prefs.setup_completed = j["setupCompleted"].as_bool();
+            yomi::ocr::OrtSharedRuntime::instance().set_compute_mode(yomi::ocr::parse_compute_mode(prefs.compute_mode));
+            YOMI_INFO("PREFS", "Loaded persisted desktop_prefs.json (engine=" + prefs.ocr_engine + " compute=" + prefs.compute_mode + ")");
         } catch (const std::exception& e) {
             YOMI_WARN("PREFS", std::string("Failed parsing desktop_prefs.json: ") + e.what());
         }
@@ -470,6 +502,11 @@ public:
             << ",\"applyFontAll\":" << (prefs.apply_font_all ? "true" : "false")
             << ",\"multilineHotkey\":\"" << json_escape(prefs.multiline_hotkey) << "\""
             << ",\"scanRomaji\":" << (prefs.scan_romaji ? "true" : "false")
+            << ",\"nativeTextFirst\":" << (prefs.native_text_first ? "true" : "false")
+            << ",\"mediaSubBridge\":" << (prefs.media_sub_bridge ? "true" : "false")
+            << ",\"windowCaptureFirst\":" << (prefs.window_capture_first ? "true" : "false")
+            << ",\"computeMode\":\"" << json_escape(prefs.compute_mode) << "\""
+            << ",\"setupCompleted\":" << (prefs.setup_completed ? "true" : "false")
             << "}";
     }
 
@@ -630,6 +667,8 @@ public:
            << ",\"meikiSizeMb\":\"" << mb_buf << "\""
            << ",\"meikiDetail\":\"" << json_escape(st.installed_neural_count > 0 ? "Offline Hybrid Models Ready" : "Offline models missing in data/models") << "\""
            << ",\"ttsVoice\":\"" << json_escape(tts.active_voice_name()) << "\""
+           << ",\"computeProvider\":\"" << json_escape(yomi::ocr::OrtSharedRuntime::instance().active_provider_label()) << "\""
+           << ",\"version\":\"2.0.0\""
            << ",\"prefs\":{"
            << "\"ocrEngine\":\"" << json_escape(p.ocr_engine) << "\","
            << "\"scanHotkey\":\"" << json_escape(p.scan_hotkey) << "\","
@@ -639,9 +678,25 @@ public:
            << "\"contextOkurigana\":" << (p.context_okurigana ? "true" : "false") << ","
            << "\"rememberPopupPos\":" << (p.remember_popup_pos ? "true" : "false") << ","
            << "\"multilineHotkey\":\"" << json_escape(p.multiline_hotkey) << "\","
-           << "\"scanRomaji\":" << (p.scan_romaji ? "true" : "false")
+           << "\"scanRomaji\":" << (p.scan_romaji ? "true" : "false") << ","
+           << "\"nativeTextFirst\":" << (p.native_text_first ? "true" : "false") << ","
+           << "\"mediaSubBridge\":" << (p.media_sub_bridge ? "true" : "false") << ","
+           << "\"windowCaptureFirst\":" << (p.window_capture_first ? "true" : "false") << ","
+           << "\"computeMode\":\"" << json_escape(p.compute_mode) << "\","
+           << "\"setupCompleted\":" << (p.setup_completed ? "true" : "false")
            << "}}";
         main_wv.post_json(os.str());
+    }
+
+    void check_anki_connect_async() {
+        std::thread([this]() {
+            auto res = yomi::net::http_get_bytes("http://127.0.0.1:8765/", 2, nullptr, 65536);
+            bool ok = res.ok && (res.status_code == 200 || res.status_code == 405);
+            std::string detail = ok ? "AnkiConnect reachable on 127.0.0.1:8765"
+                                    : "AnkiConnect not detected on 127.0.0.1:8765 (start Anki with plugin 2055492159)";
+            post_to_shell_threadsafe("{\"type\":\"anki_status\",\"connected\":" + std::string(ok ? "true" : "false") +
+                                     ",\"detail\":\"" + json_escape(detail) + "\"}");
+        }).detach();
     }
 
     void show_popup_near(int anchor_x, int anchor_y, const RECT& hl_rect, const std::string& query, const std::string& full_line, size_t offset, const std::string& engine) {
@@ -936,12 +991,89 @@ public:
             p = prefs;
         }
         std::thread([this, cx, cy, p]() {
+            const bool eff_block_english_pre = (p.block_english && !p.scan_romaji);
+
+            // Tier 1 Fast-Path: Direct Media Subtitle Bridge (MPV Named Pipe IPC / VLC Localhost UDP)
+            if (p.media_sub_bridge) {
+                std::string proc_stem = yomi::native_text::get_process_name_at_point(cx, cy);
+                if (proc_stem == "mpv" || proc_stem == "vlc") {
+                    auto sub = media_bridge.query_for_process(proc_stem);
+                    if (sub.found && !sub.text.empty() &&
+                        (!eff_block_english_pre || yomi::ja::is_string_partially_japanese(sub.text))) {
+                        auto* payload = new OcrHitPayload();
+                        payload->full_line = sub.text;
+                        payload->forward_slice = sub.text;
+                        payload->engine_label = sub.source;
+                        payload->char_offset = 0;
+                        payload->roi_left = 0;
+                        payload->roi_top = 0;
+                        payload->cursor_x = cx;
+                        payload->cursor_y = cy;
+                        payload->initial_highlight = {static_cast<double>(cx - 24), static_cast<double>(cy - 14), 48.0, 28.0};
+                        YOMI_TRACE("TIER1_MEDIA", sub.source + " hit in " + std::to_string(sub.elapsed_ms) + " ms: "" + sub.text + """);
+                        PostMessageW(main_hwnd, WM_APP_SHOW_OCR_HIT, 0, reinterpret_cast<LPARAM>(payload));
+                        ocr_busy.store(false);
+                        return;
+                    }
+                }
+            }
+
+            // Tier 0 Fast-Path: In-Process Native Text Extraction (IUIAutomation TextPattern + IAccessible2, <5ms)
+            if (p.native_text_first) {
+                auto nt = yomi::native_text::read_text_at_point(cx, cy, 80, true);
+                if (nt.found && !nt.forward_slice.empty()) {
+                    bool is_ja = yomi::ja::is_string_partially_japanese(nt.forward_slice) ||
+                                 yomi::ja::is_string_partially_japanese(nt.full_line);
+                    if (!eff_block_english_pre || is_ja) {
+                        auto* payload = new OcrHitPayload();
+                        payload->full_line = std::move(nt.full_line);
+                        payload->forward_slice = std::move(nt.forward_slice);
+                        payload->engine_label = nt.provider;
+                        payload->char_offset = nt.char_offset;
+                        payload->roi_left = 0;
+                        payload->roi_top = 0;
+                        payload->cursor_x = cx;
+                        payload->cursor_y = cy;
+                        payload->initial_highlight = (nt.char_rect.width > 1.0 && nt.char_rect.height > 1.0)
+                            ? nt.char_rect
+                            : yomi::ocr::GlyphSpanBox{static_cast<double>(cx - 12), static_cast<double>(cy - 12), 24.0, 24.0};
+                        YOMI_TRACE("TIER0_NATIVE", nt.provider + " (" + nt.process_name + ") hit in " +
+                                   std::to_string(nt.elapsed_ms) + " ms: "" + payload->forward_slice + """);
+                        PostMessageW(main_hwnd, WM_APP_SHOW_OCR_HIT, 0, reinterpret_cast<LPARAM>(payload));
+                        ocr_busy.store(false);
+                        return;
+                    } else if (p.scan_romaji) {
+                        auto r = yomi::romaji::extract_romaji_word_from_line(nt.full_line, nt.char_offset);
+                        if (r.is_romaji) {
+                            auto* payload = new OcrHitPayload();
+                            payload->full_line = r.hiragana;
+                            payload->forward_slice = r.hiragana;
+                            payload->engine_label = nt.provider + " (Romaji)";
+                            payload->char_offset = 0;
+                            payload->roi_left = 0;
+                            payload->roi_top = 0;
+                            payload->cursor_x = cx;
+                            payload->cursor_y = cy;
+                            payload->initial_highlight = (nt.char_rect.width > 1.0 && nt.char_rect.height > 1.0)
+                                ? nt.char_rect
+                                : yomi::ocr::GlyphSpanBox{static_cast<double>(cx - 12), static_cast<double>(cy - 12), 24.0, 24.0};
+                            payload->is_romaji_candidate = true;
+                            payload->romaji_raw = r.raw_latin;
+                            payload->romaji_katakana = r.katakana;
+                            PostMessageW(main_hwnd, WM_APP_SHOW_OCR_HIT, 0, reinterpret_cast<LPARAM>(payload));
+                            ocr_busy.store(false);
+                            return;
+                        }
+                    }
+                }
+            }
+
             if (overlay.hwnd() && IsWindowVisible(overlay.hwnd()) && !overlay.is_manual_interactive()) {
                 SendMessageW(main_hwnd, WM_APP_HIDE_OVERLAY, 0, 0);
-                Sleep(8); // Let DWM clear our red contour before BitBlt so OCR never reads prior red pixels!
+                Sleep(8); // Let DWM clear our red contour before capture so OCR never reads prior red pixels!
             }
-            // Tall 1080x760 ROI captures full vertical Japanese columns AND wide horizontal sentences in ONE pass!
-            auto cap = yomi::cap::capture_cursor_roi(cx, cy, 1080, 760);
+            // Tier 2: Window-First Capture (PrintWindow PW_RENDERFULLCONTENT -> GDI BitBlt fallback)
+            auto cap = yomi::cap::capture_cursor_roi_smart(cx, cy, 1080, 760, p.window_capture_first);
             double local_x = static_cast<double>(cx - cap.left);
             double local_y = static_cast<double>(cy - cap.top);
             yomi::ocr::DetBox excl{};
@@ -1246,9 +1378,34 @@ public:
                 if (j.contains("rememberPopupPos")) prefs.remember_popup_pos = j["rememberPopupPos"].as_bool();
                 if (j.contains("multilineHotkey")) prefs.multiline_hotkey = j["multilineHotkey"].as_string_or("Space");
                 if (j.contains("scanRomaji")) prefs.scan_romaji = j["scanRomaji"].as_bool();
+                if (j.contains("nativeTextFirst")) prefs.native_text_first = j["nativeTextFirst"].as_bool();
+                if (j.contains("mediaSubBridge")) prefs.media_sub_bridge = j["mediaSubBridge"].as_bool();
+                if (j.contains("windowCaptureFirst")) prefs.window_capture_first = j["windowCaptureFirst"].as_bool();
+                if (j.contains("computeMode")) {
+                    prefs.compute_mode = j["computeMode"].as_string_or("auto");
+                    yomi::ocr::OrtSharedRuntime::instance().set_compute_mode(yomi::ocr::parse_compute_mode(prefs.compute_mode));
+                }
+                if (j.contains("setupCompleted")) prefs.setup_completed = j["setupCompleted"].as_bool();
                 save_prefs_locked();
                 YOMI_INFO("PREFS", "Updated desktop prefs: engine=" + prefs.ocr_engine +
-                                   " hotkey=" + prefs.scan_hotkey + " closeToTray=" + (prefs.close_to_tray ? "1" : "0"));
+                                   " hotkey=" + prefs.scan_hotkey + " compute=" + prefs.compute_mode +
+                                   " nativeText=" + (prefs.native_text_first ? "1" : "0"));
+            } else if (type == "check_anki_connect") {
+                check_anki_connect_async();
+            } else if (type == "complete_setup_wizard") {
+                {
+                    std::lock_guard<std::mutex> lk(prefs_mu);
+                    prefs.setup_completed = true;
+                    if (j.contains("scanHotkey") && !j["scanHotkey"].as_string_or("").empty()) {
+                        prefs.scan_hotkey = j["scanHotkey"].as_string_or("Shift");
+                    }
+                    if (j.contains("computeMode") && !j["computeMode"].as_string_or("").empty()) {
+                        prefs.compute_mode = j["computeMode"].as_string_or("auto");
+                        yomi::ocr::OrtSharedRuntime::instance().set_compute_mode(yomi::ocr::parse_compute_mode(prefs.compute_mode));
+                    }
+                    save_prefs_locked();
+                }
+                push_native_status();
             } else if (type == "play_offline_tts") {
                 std::string reading = j["reading"].as_string_or("");
                 std::string text = j["text"].as_string_or("");
@@ -1415,6 +1572,42 @@ LRESULT CALLBACK LowLevelMouseProc(int code, WPARAM wp, LPARAM lp) {
                 }
             } else {
                 PostMessageW(g_app->main_hwnd, WM_APP_HIDE_OVERLAY, 0, 0);
+            }
+        } else if ((wp == WM_XBUTTONDOWN || wp == WM_XBUTTONUP || wp == WM_MBUTTONDOWN || wp == WM_MBUTTONUP) &&
+                   !g_app->overlay.is_manual_interactive()) {
+            std::string scan_hk;
+            {
+                std::lock_guard<std::mutex> lk(g_app->prefs_mu);
+                scan_hk = g_app->prefs.scan_hotkey;
+            }
+            bool match_down = false;
+            bool match_up = false;
+            if (scan_hk == "XButton1") {
+                WORD xb = HIWORD(ms->mouseData);
+                if (wp == WM_XBUTTONDOWN && xb == XBUTTON1) match_down = true;
+                if (wp == WM_XBUTTONUP && xb == XBUTTON1) match_up = true;
+            } else if (scan_hk == "XButton2") {
+                WORD xb = HIWORD(ms->mouseData);
+                if (wp == WM_XBUTTONDOWN && xb == XBUTTON2) match_down = true;
+                if (wp == WM_XBUTTONUP && xb == XBUTTON2) match_up = true;
+            } else if (scan_hk == "MButton") {
+                if (wp == WM_MBUTTONDOWN) match_down = true;
+                if (wp == WM_MBUTTONUP) match_up = true;
+            }
+            if (match_down) {
+                if (!g_app->scan_key_down.exchange(true)) {
+                    if (!g_app->try_accumulate_hover_1by1(ms->pt.x, ms->pt.y)) {
+                        g_app->last_scan_pt = ms->pt;
+                        g_app->last_scan_time = std::chrono::steady_clock::now();
+                        g_app->trigger_under_cursor_scan(ms->pt.x, ms->pt.y);
+                    }
+                }
+                return 1; // Swallow browser Back/Forward/Middle click while scanning!
+            }
+            if (match_up) {
+                g_app->scan_key_down.store(false);
+                g_app->reset_hover_selection();
+                return 1; // Swallow release so underlying app never navigates away!
             }
         } else if ((wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN) && !g_app->overlay.is_manual_interactive()) {
             if (g_app->popup_visible.load() && g_app->popup_hwnd) {
@@ -1993,8 +2186,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     SetUnhandledExceptionFilter(YomiUnhandledExceptionFilter);
     YOMI_INFO("APP", "YomiTanDesktop (C++23 + Embedded WebView2 + 100% Yomitan 26.11.10.0) starting...");
 
-    // Initialize 4-Engine Offline Hybrid Multi-Model Neural OCR Suite
+    // Initialize Tier 0/1/2 Engine & 6-Model Offline Hybrid Multi-Model Neural OCR Suite
     app.load_prefs();
+    app.media_bridge.start_vlc_udp_listener(19634);
+    {
+        std::error_code ec;
+        auto bundled = app.exe_dir / L"offline_models";
+        auto target = app.data_dir / L"models";
+        if (std::filesystem::exists(bundled / L"onnxruntime.dll", ec) && !std::filesystem::exists(target / L"onnxruntime.dll", ec)) {
+            std::filesystem::create_directories(target, ec);
+            std::filesystem::copy(bundled, target, std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing, ec);
+        }
+    }
     app.hybrid_ocr = std::make_shared<yomi::ocr::HybridOcrEngine>(app.data_dir);
     auto hst = yomi::ocr::HybridOcrEngine::inspect_all_models(app.data_dir);
     YOMI_INFO("HYBRID_OCR", "Offline model check: PP-OCRv6=" + std::string(hst.ppocr6_ready ? "READY" : "MISSING") + " NDLOCR-v2=" + std::string(hst.ndlocr2_ready ? "READY" : "MISSING") + " PP-OCRv4=" + std::string(hst.ppocr_ready ? "READY" : "MISSING") +
@@ -2033,8 +2236,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
 
     app.main_hwnd = CreateWindowExW(
         0, L"YomiTanDesktopMainClass",
-        L"YomiTanDesktop — 100% Yomitan HTML/JS/CSS + C++23 OCR",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 780,
+        L"YomiTanDesktop v2.0.0 — Tier 0/1/2 Hybrid Engine + 100% Yomitan",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1260, 800,
         nullptr, nullptr, hInst, nullptr);
 
     WNDCLASSEXW view_wc{};
@@ -2130,6 +2333,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
         DispatchMessageW(&msg);
     }
 
+    app.media_bridge.stop();
     if (app.mouse_hook) UnhookWindowsHookEx(app.mouse_hook);
     if (app.kb_hook) UnhookWindowsHookEx(app.kb_hook);
     g_app = nullptr;

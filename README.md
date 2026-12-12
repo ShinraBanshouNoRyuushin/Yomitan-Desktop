@@ -1,85 +1,58 @@
-<p align="center">
-  <img src="docs/assets/hero-banner.svg" alt="YomiTanDesktop C++23 Hybrid OCR Edition" width="100%"/>
-</p>
+<div align="center">
+  <img src="docs/assets/hero-banner.webp" alt="YomiTanDesktop" width="100%" />
+  <br /><br />
+  <a href="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/latest"><img src="https://img.shields.io/github/v/release/ShinraBanshouNoRyuushin/Yomitan-Desktop?style=flat-square&color=A855F7" alt="Release" /></a>
+  <img src="https://img.shields.io/badge/C%2B%2B-23-00599C?style=flat-square" alt="C++23" />
+  <img src="https://img.shields.io/badge/Tier_0-UIA%2FIA2_%3C5ms-2563EB?style=flat-square" alt="Tier 0 UIA/IA2" />
+  <img src="https://img.shields.io/badge/Compute-DirectML_or_0MB_VRAM-10B981?style=flat-square" alt="DirectML or 0 MB VRAM" />
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ShinraBanshouNoRyuushin/Yomitan-Desktop?style=flat-square" alt="License" /></a>
+  <br /><br />
+  <p><b>Instant universal Japanese dictionary popups across browsers, PDFs, MPV/VLC subtitles, manga, and games on Windows 11 — powered by a Tier 0/1/2 Hybrid Engine and 100% official Yomitan.</b></p>
+  <p><a href="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/latest">Download Latest</a> · <a href="https://shinrabanshounoryuushin.github.io/projects/Yomitan-Desktop/">Project Page</a> · <a href="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/tree/old-versions">Archive</a></p>
+</div>
 
-<p align="center">
-  <a href="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/actions/workflows/ci_build_and_release.yml"><img src="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/actions/workflows/ci_build_and_release.yml/badge.svg" alt="Windows CI & LBBDSA"/></a>
-  <a href="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/latest"><img src="https://img.shields.io/github/v/release/ShinraBanshouNoRyuushin/Yomitan-Desktop?color=38bdf8&label=Latest%20Release" alt="Latest Release"/></a>
-  <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078d4" alt="Windows 11 x64"/>
-  <img src="https://img.shields.io/badge/Standard-C%2B%2B23-6366f1" alt="C++23"/>
-  <img src="https://img.shields.io/badge/VRAM-0%20MB%20(CPU%20ONNX)-10b981" alt="0 MB VRAM"/>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-f43f5e" alt="GPL-3.0"/></a>
-</p>
+<div align="center">
+  <img src="docs/assets/demo.gif" alt="YomiTanDesktop Live Showcase" width="84%" />
+</div>
 
-**YomiTanDesktop** is a native Windows 11 **C++23** desktop application that brings the **100% official Yomitan `26.11.10.0`** dictionary engine system-wide — over games, manga viewers, PDFs, videos, and native apps — powered by a **6-model, 0 MB VRAM offline hybrid neural OCR ensemble**, **Real-ESRGAN General x4v3 CPU super-resolution**, and **pinnacle 1px stroke-hugging glyph contours**.
+## Why this exists
 
----
+Browser Yomitan only works inside web pages. **YomiTanDesktop v2.0.0** embeds 100% official Yomitan `26.11.10.0` inside a native C++23 Windows 11 host with a **3-tier extraction pipeline**:
+- **Tier 0 (`<5 ms`, 100% exact):** In-process `IUIAutomation` (`TextPattern`/`TextChildPattern`) + `IAccessible2` native text extraction for browsers, Electron apps, PDFs, and desktop controls.
+- **Tier 1 (`<2 ms`, 100% exact):** Direct MPV Named Pipe IPC and VLC localhost UDP (`127.0.0.1:19634`) subtitle bridges.
+- **Tier 2 (Parallel 6-Model OCR + FNV-1a Frame Cache):** Concurrent `PP-OCRv6`, `NDLOCR-Lite v2.0.0`, `MeikiOCR`, `Manga-OCR INT8`, `PP-OCRv4-Japan`, and `WinRT` with Window-First `PrintWindow` capture, `Real-ESRGAN x4v3` upscaling, and toggleable **DirectML GPU** or **0 MB VRAM Gaming Mode**.
 
-## Perpetual One-Liner Windows Download
-
-Paste this into **Windows PowerShell** — it dynamically resolves the latest verified Permanent Release from GitHub and extracts a complete, ready-to-run `YomiTanDesktop_Latest` folder (no version numbers to edit):
+## Quick Install
 
 ```powershell
-$r = Invoke-RestMethod 'https://api.github.com/repos/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/latest'; $a = $r.assets | Where-Object { $_.name -like 'YomiTanDesktop_*_HybridOCR_Offline_Win64.zip' } | Select-Object -First 1; $z = Join-Path $env:TEMP $a.name; Invoke-WebRequest -Uri $a.browser_download_url -OutFile $z; Expand-Archive -Path $z -DestinationPath "$PWD\YomiTanDesktop_Latest" -Force; Remove-Item $z -Force; Write-Host "Ready ($($r.tag_name)): $PWD\YomiTanDesktop_Latest\YomiTanDesktop.exe" -ForegroundColor Green
+$r = Invoke-RestMethod "https://api.github.com/repos/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/latest"
+$a = $r.assets | Where-Object { $_.name -like "*Win64.zip" } | Select-Object -First 1
+Invoke-WebRequest $a.browser_download_url -OutFile "$env:TEMP\yomitan.zip"
+Expand-Archive "$env:TEMP\yomitan.zip" "$env:LOCALAPPDATA\YomiTanDesktop" -Force
 ```
 
----
+## Architecture & Pipeline
 
-## Key Features
+| Component | Details |
+| --- | --- |
+| Dictionary engine | Embedded official Yomitan `26.11.10.0` (WebView2) + 3-step First-Run Guided Setup Wizard |
+| Tier 0 Native Text | `IUIAutomation` (`TextPattern`/`TextChildPattern`) + `IAccessible2` (`<5 ms`, password-protected) |
+| Tier 1 Media Bridges | MPV Named Pipe JSON IPC (`mpvsocket`/`mpv-pipe`) + VLC UDP (`127.0.0.1:19634`) |
+| Tier 2 Parallel OCR | `PP-OCRv6`, `NDLOCR-Lite v2.0.0`, `MeikiOCR`, `Manga-OCR INT8`, `PP-OCRv4-Japan`, `WinRT` + FNV-1a ROI cache |
+| Capture & Triggers | `PrintWindow(PW_RENDERFULLCONTENT)` + `BitBlt` fallback · `Shift`/`Alt`/`Ctrl`/`Win`/`F1`–`F12`/Mouse Side Buttons (`XButton1`/`XButton2`/`MButton` swallowed) |
+| Compute & Upscaler | Optional **DirectML GPU** or **0 MB VRAM Gaming Mode** · `Real-ESRGAN General x4v3` · Adaptive Otsu 1 px glyph contours |
 
-| Category | Capability |
-| :--- | :--- |
-| **Dictionary Engine** | 100% official **Yomitan `26.11.10.0`** embedded via native `WebView2` (`ICoreWebView2`), full IndexedDB dictionary imports (Jitendex, JMdict, KANJIDIC, pitch/frequency), AnkiConnect, and live **Settings `読め` popup preview** |
-| **6-Model 0-VRAM Hybrid OCR** | **PP-OCRv6**, **NDLOCR-Lite v2.0.0**, **MeikiOCR**, **Manga-OCR INT8**, **PP-OCRv4-Japan**, and **Windows WinRT OCR** fused on CPU (`onnxruntime.dll`, `0 MB VRAM`) |
-| **Instant Single-Pass Scanning** | Rising-edge `WM_KEYDOWN` trigger fires OCR at **0 ms / 0 px movement**, `1080 × 760` vertical-friendly ROI captures full vertical manga columns & wide horizontal lines in one pass, strict single-pass execution |
-| **Pinnacle Stroke Contours** | Gutter-aware median + MAD noise-floor estimation, per-character local Otsu thresholding, morphological despeckling, panel-border anti-bleed guard, and 4-connected **1px stroke-hugging red outlines** |
-| **Multi-Line Memorization** | Press the Memorize hotkey (default `Space`) to lock dense horizontal or vertical lines across scans with automatic boundary-overlap deduplication (`登場から` + `ら3期で` → `登場から3期で`), surviving scan-hotkey release until popup close |
-| **Manual Scan & AI Upscaling** | `Shift + M` spawns an interactive rotatable/resizable red selection box (Left Blue `↻` Rotate opposite Right Green `✓` Tick) opening the **Manual Image Review Viewer** with custom-angle rotation, zoom, **Real-ESRGAN General x4v3** 4× CPU upscaling, and auto-close on popup dismiss |
-| **Desktop Ergonomics** | Borderless resizable popup (`WS_THICKFRAME`), `Remember last pop-up position`, local `fonts/` directory scanner with optional app-wide font override, opt-in **Smart Romaji** scanning (strict phonotactics + stopword gate), offline TTS audio, and system tray |
+## Screenshots
 
----
+| Settings & Live Preview | Recommended Dictionaries |
+| :---: | :---: |
+| ![Settings](tests/lbbdsa_p1/p1_01_settings_top.png) | ![Recommended](tests/lbbdsa_p1/p1_02_recommended_modal.png) |
+| **Backup & Sync** | **JSON Import Verified** |
+| ![Backup](tests/lbbdsa_p1/p1_03_settings_backup.png) | ![Import](tests/lbbdsa_p1/p1_04_after_json_import.png) |
 
-## Controls & Hotkeys
+<details>
+<summary><b>Build from Source & Offline Model Bundle</b></summary>
 
-| Action | Default Shortcut | Behavior |
-| :--- | :--- | :--- |
-| **Instant Under-Cursor Scan** | Hold `Shift` (configurable) | Fires OCR immediately on key press; sweep cursor to accumulate characters 1-by-1; re-hover an already-selected character to deselect it |
-| **Manual Selection Box** | `Shift + M` (configurable) | Spawns interactive red selection box with 8 resize handles, Left Blue Rotate (`↻`), and Right Green Tick (`✓`) |
-| **Memorize Line (Multi-Line)** | `Space` (configurable) | Locks the currently/recently traced line into the multi-line buffer until the popup is closed (`×` or click outside) |
-| **Manual Viewer Controls** | Toolbar / `Esc` / Mouse Wheel | Preset 90°/180°/270°/360° or custom integer angle rotation, ±25% zoom, Real-ESRGAN 4× CPU upscale toggle, Send for Scanning, Close (`×` / `Esc`) |
-
----
-
-## Architecture
-
-```mermaid
-flowchart LR
-    A["Win32 Hooks (LowLevelKeyboardProc / LowLevelMouseProc)"] --> B["GDI BitBlt Capture (1080x760 ROI)"]
-    B --> C["6-Model 0-VRAM Hybrid OCR (ONNX Runtime CPU + WinRT)"]
-    C --> D["Pinnacle Glyph Contour Engine (Otsu + MAD + 4-Conn 1px)"]
-    C --> E["Embedded WebView2 (Official Yomitan 26.11.10.0 Backend)"]
-    D --> F["Layered Transparent Red Outline Overlay"]
-    E --> G["Borderless Resizable Dictionary Popup + Manual Viewer (Real-ESRGAN x4v3)"]
-```
-
----
-
-## Building From Source
-
-### Cloud Build (Recommended — GitHub Actions `windows-latest`)
-Every push to `master` or version tag `vX.Y.Z` automatically:
-1. Pulls the pre-bundled `offline_models/` + `WebView2Loader.dll` from the permanent `models-cache` pre-release in seconds.
-2. Compiles `YomiTanDesktop.exe` natively on `windows-latest` (`C++23`, MinGW-w64).
-3. Executes the **Native Windows VM LBBDSA Verification Suite** (live memory/0-VRAM telemetry, 5-model ONNX + Real-ESRGAN verification, dense horizontal & vertical contour + multi-line tests, live `YomiTanDesktop.exe` launch + clean process-tree teardown).
-4. Publishes a Permanent GitHub Release with `YomiTanDesktop_vX.Y.Z_HybridOCR_Offline_Win64.zip` and `SHA256SUMS.txt`.
-
-### Local Cross-Compile (Linux / MSYS2 MinGW-w64)
-```bash
-./build_mingw.sh
-```
-
----
-
-## License
-
-Licensed under the **GNU General Public License v3.0 (GPL-3.0-or-later)** — see [LICENSE](LICENSE). Embeds official [Yomitan](https://github.com/yomidevs/yomitan) `26.11.10.0` (GPL-3.0).
+- Offline ONNX weights are cached in [`models-cache`](https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/tag/models-cache).
+- [CHANGELOG.md](CHANGELOG.md) · [Old Versions](https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/tree/old-versions) · Licensed under [GPL-3.0](LICENSE).
+</details>

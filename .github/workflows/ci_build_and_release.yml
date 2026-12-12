@@ -6,6 +6,10 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -58,36 +62,51 @@ jobs:
             src/main.cpp src/webview_host.cpp src/overlay_window.cpp src/screen_capture.cpp \
             src/core/*.cpp build/app_icon.res \
             -mwindows -municode -static -static-libgcc -static-libstdc++ \
-            -lole32 -loleaut32 -luuid -lshell32 -lgdi32 -luser32 -lwinhttp -lruntimeobject -lshlwapi \
+            -lole32 -loleaut32 -loleacc -luuid -lshell32 -lgdi32 -luser32 -lwinhttp -lruntimeobject -lshlwapi -lws2_32 \
             -o build/YomiTanDesktop.exe
 
           g++ -std=c++23 -O2 -Wall -Wextra -Wno-unused-parameter \
             -DUNICODE -D_UNICODE \
             -Isrc -Ithird_party/onnxruntime \
-            tests/win_vm_lbbdsa.cpp src/core/*.cpp \
+            tests/win_vm_lbbdsa.cpp src/screen_capture.cpp src/core/*.cpp \
             -static -static-libgcc -static-libstdc++ \
-            -lole32 -loleaut32 -luuid -lshell32 -lgdi32 -luser32 -lwinhttp -lruntimeobject -lshlwapi -lpsapi \
+            -lole32 -loleaut32 -loleacc -luuid -lshell32 -lgdi32 -luser32 -lwinhttp -lruntimeobject -lshlwapi -lpsapi -lws2_32 \
             -o build/win_vm_lbbdsa.exe
 
           ls -lh build/YomiTanDesktop.exe build/win_vm_lbbdsa.exe
 
-      - name: Run Native Windows VM LBBDSA Verification & Live Process Telemetry
+      - name: Run Native Windows VM LBBDSA Verification, Live GUI Screenshots & Clean Teardown
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path build/lbbdsa_stage | Out-Null
+          New-Item -ItemType Directory -Force -Path build/evidence | Out-Null
           Copy-Item build/YomiTanDesktop.exe build/lbbdsa_stage/
           Copy-Item build/win_vm_lbbdsa.exe build/lbbdsa_stage/
           Copy-Item WebView2Loader.dll build/lbbdsa_stage/
-          Copy-Item -Recurse offline_models build/lbbdsa_stage/
+          New-Item -ItemType Directory -Force -Path build/lbbdsa_stage/data | Out-Null
           Copy-Item -Recurse offline_models build/lbbdsa_stage/models
+          Copy-Item -Recurse offline_models build/lbbdsa_stage/data/models
           Copy-Item -Recurse yomitan build/lbbdsa_stage/
           Copy-Item -Recurse fonts build/lbbdsa_stage/
 
-          Write-Host "=== Phase 1: Native Windows C++23 Model/Contour/Romaji/Memory LBBDSA ==="
+          Write-Host "=== Phase 1: Native Windows C++23 Tier 0/1/2 + Model/Contour/Romaji/Memory LBBDSA ==="
           & .\build\lbbdsa_stage\win_vm_lbbdsa.exe (Resolve-Path .\build\lbbdsa_stage).Path | Tee-Object -FilePath build/lbbdsa_windows_report.txt
           if ($LASTEXITCODE -ne 0) { throw "win_vm_lbbdsa.exe failed with exit code $LASTEXITCODE" }
 
-          Write-Host "=== Phase 2: Live YomiTanDesktop.exe Launch, Win32 Telemetry & Clean Teardown ==="
+          Write-Host "=== Phase 2: Live YomiTanDesktop.exe Launch, PrintWindow Visual Evidence & Clean Teardown ==="
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class WinCapture {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct RECT { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+              [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+          }
+          "@
+
           $isoAppData = Join-Path $env:TEMP "yomi_ci_isolated_appdata"
           if (Test-Path $isoAppData) { Remove-Item -Recurse -Force $isoAppData }
           New-Item -ItemType Directory -Force -Path $isoAppData | Out-Null
@@ -98,7 +117,7 @@ jobs:
           $psi.UseShellExecute = $false
           $psi.EnvironmentVariables["LOCALAPPDATA"] = $isoAppData
           $proc = [System.Diagnostics.Process]::Start($psi)
-          Start-Sleep -Seconds 6
+          Start-Sleep -Seconds 9
 
           $alive = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
           if (-not $alive) { throw "YomiTanDesktop.exe exited prematurely during Windows VM launch!" }
@@ -107,6 +126,30 @@ jobs:
           $summary = "[LIVE_WIN_VM] PID=$($alive.Id) Alive=True WorkingSet=${wsMiB}MiB PrivateBytes=${pmMiB}MiB Threads=$($alive.Threads.Count) Handles=$($alive.HandleCount) Title='$($alive.MainWindowTitle)'"
           Write-Host $summary
           Add-Content -Path build/lbbdsa_windows_report.txt -Value $summary
+
+          # Capture real native Windows GUI screenshots using PrintWindow(PW_RENDERFULLCONTENT=2)
+          $hwnd = $alive.MainWindowHandle
+          if ($hwnd -ne [IntPtr]::Zero) {
+              [WinCapture]::SetForegroundWindow($hwnd) | Out-Null
+              Start-Sleep -Seconds 2
+              $rc = New-Object WinCapture+RECT
+              [WinCapture]::GetWindowRect($hwnd, [ref]$rc) | Out-Null
+              $w = [Math]::Max(1, $rc.Right - $rc.Left)
+              $h = [Math]::Max(1, $rc.Bottom - $rc.Top)
+              for ($f = 1; $f -le 3; $f++) {
+                  $bmp = New-Object System.Drawing.Bitmap($w, $h)
+                  $g = [System.Drawing.Graphics]::FromImage($bmp)
+                  $hdc = $g.GetHdc()
+                  [WinCapture]::PrintWindow($hwnd, $hdc, 2) | Out-Null
+                  $g.ReleaseHdc($hdc)
+                  $g.Dispose()
+                  $outPng = "build/evidence/gui_frame_0${f}.png"
+                  $bmp.Save($outPng, [System.Drawing.Imaging.ImageFormat]::Png)
+                  $bmp.Dispose()
+                  Write-Host "[VISUAL_EVIDENCE] Saved $outPng (${w}x${h})"
+                  Start-Sleep -Milliseconds 900
+              }
+          }
 
           # Clean process-tree teardown (strict anti-spam / zero lingering processes)
           & taskkill /F /T /PID $proc.Id | Out-Null
@@ -117,6 +160,12 @@ jobs:
           Write-Host $teardown
           Add-Content -Path build/lbbdsa_windows_report.txt -Value $teardown
 
+          Copy-Item build/lbbdsa_windows_report.txt build/evidence/
+          $ver = (Get-Content VERSION -Raw).Trim()
+          $evZip = "build/LBBDSA_Evidence_v$($ver.Replace('.', '_')).zip"
+          Compress-Archive -Path "build/evidence/*" -DestinationPath $evZip -Force
+          echo "EVIDENCE_ZIP=$evZip" >> $env:GITHUB_ENV
+
           Remove-Item -Recurse -Force $isoAppData -ErrorAction SilentlyContinue
 
       - name: Package Verified Offline Win64 Release & SHA256SUMS
@@ -126,7 +175,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
           Copy-Item build/YomiTanDesktop.exe $pkgDir/
           Copy-Item WebView2Loader.dll $pkgDir/
-          Copy-Item -Recurse offline_models $pkgDir/
+          New-Item -ItemType Directory -Force -Path "$pkgDir/data" | Out-Null
+          Copy-Item -Recurse offline_models "$pkgDir/data/models"
           Copy-Item -Recurse yomitan $pkgDir/
           Copy-Item -Recurse fonts $pkgDir/
           Copy-Item README.md $pkgDir/
@@ -150,9 +200,9 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           $notes = @"
-          ## YomiTanDesktop $tag — Native Windows 11 C++23 Hybrid OCR Edition
+          ## YomiTanDesktop $tag — Tier 0/1/2 Hybrid Engine + 100% Yomitan (Win64 C++23)
 
-          Built and verified natively on **GitHub Actions `windows-latest`** with live Win32 memory telemetry, 6-model 0 MB VRAM ONNX OCR warmup, Real-ESRGAN x4v3 CPU super-resolution, pinnacle 1px stroke contours, and clean process-tree teardown.
+          Built and verified natively on **GitHub Actions `windows-latest`** with live Win32 memory telemetry, Tier 0 UIA/IAccessible2 native text extraction, Tier 1 MPV/VLC subtitle bridges, Tier 2 parallel 6-model OCR with FNV-1a ROI caching, optional DirectML GPU / 0 MB VRAM Gaming Mode, Window-First PrintWindow capture, Mouse Side-Button triggers, First-Run Guided Setup Wizard, native GUI visual evidence, and clean process-tree teardown.
 
           ### Perpetual One-Liner Windows Download (PowerShell)
           ``````powershell
@@ -166,10 +216,10 @@ jobs:
           $notes | Out-File -FilePath build/release_notes.md -Encoding utf8
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $env:ZIP_PATH build/SHA256SUMS.txt build/lbbdsa_windows_report.txt --clobber
+            gh release upload $tag $env:ZIP_PATH build/SHA256SUMS.txt build/lbbdsa_windows_report.txt $env:EVIDENCE_ZIP --clobber
             gh release edit $tag --notes-file build/release_notes.md
           } else {
-            gh release create $tag $env:ZIP_PATH build/SHA256SUMS.txt build/lbbdsa_windows_report.txt `
-              --title "YomiTanDesktop $tag (Hybrid 6-Model 0-VRAM Offline Win64)" `
+            gh release create $tag $env:ZIP_PATH build/SHA256SUMS.txt build/lbbdsa_windows_report.txt $env:EVIDENCE_ZIP `
+              --title "YomiTanDesktop $tag (Tier 0/1/2 Hybrid 6-Model Offline Win64)" `
               --notes-file build/release_notes.md
           }

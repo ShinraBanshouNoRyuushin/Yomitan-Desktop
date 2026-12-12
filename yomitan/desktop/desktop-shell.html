@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>YomiTanDesktop — Yomitan 26.11.10.0</title>
+    <title>YomiTanDesktop v2.0.0 — Yomitan 26.11.10.0</title>
     <link rel="icon" type="image/png" href="/images/icon32.png" sizes="32x32">
     <script src="/desktop/yomitan-desktop-shim.js"></script>
     <link rel="stylesheet" href="/css/material.css">
@@ -15,7 +15,7 @@
         <div class="brand">
             <img src="/images/icon32.png" alt="Yomitan" class="brand-icon">
             <span class="brand-title">Yomitan Desktop</span>
-            <span class="brand-badge">v26.11.10.0</span>
+            <span class="brand-badge">v2.0.0</span>
         </div>
         <nav class="tabs" role="tablist">
             <button class="tab-btn active" data-tab="search" role="tab" aria-selected="true">Search</button>
@@ -25,6 +25,8 @@
         <div class="status-pills">
             <span id="pill-backend" class="pill pill-warn">Backend: Booting…</span>
             <span id="pill-ocr" class="pill pill-info">OCR: Checking…</span>
+            <span id="pill-compute" class="pill pill-info">Compute: Auto</span>
+            <button id="btn-open-wizard" class="btn btn-compact" title="Open Guided Setup Wizard">Setup Wizard</button>
         </div>
     </header>
 
@@ -40,17 +42,21 @@
         <section id="panel-ocr" class="panel ocr-panel">
             <div class="ocr-grid">
                 <div class="settings-group card">
-                    <h2>Hybrid Multi-Model Neural OCR Suite (100% Offline, 0 MB VRAM)</h2>
+                    <h2>Tier 0 / 1 / 2 Hybrid Engine &amp; Parallel Neural OCR</h2>
                     <p class="desc">
-                        Combines <strong>PP-OCRv6</strong> (34.5M medium), <strong>NDLOCR-Lite v2</strong> (PARSeq), <strong>PP-OCRv4-Japan</strong> (DBNet + SVTR/CTC), <strong>MeikiOCR</strong> (int32-fixed Det + H/V Rec), <strong>Manga-OCR INT8</strong> (ViT + Japanese BERT), and <strong>Windows 11 WinRT OCR</strong> with live 6-model neural consensus voting.
+                        Instant <strong>Tier 0</strong> native text extraction (UIA / IAccessible2, &lt;5&nbsp;ms), <strong>Tier 1</strong> direct MPV/VLC subtitle bridges, and <strong>Tier 2</strong> parallel 6-model neural OCR (<strong>PP-OCRv6</strong>, <strong>NDLOCR-Lite v2</strong>, <strong>PP-OCRv4-Japan</strong>, <strong>MeikiOCR</strong>, <strong>Manga-OCR INT8</strong>, <strong>WinRT</strong>) with FNV-1a ROI frame caching.
                     </p>
                     <div class="status-row">
                         <span>Ensemble Status:</span>
                         <strong id="meiki-status">Checking offline neural models…</strong>
                     </div>
                     <div class="status-row">
+                        <span>Active Compute:</span>
+                        <strong id="compute-provider-label">Detecting…</strong>
+                    </div>
+                    <div class="status-row">
                         <span>Bundled Engines:</span>
-                        <strong id="hybrid-engines-list">PP-OCRv6 · PP-OCRv4-Japan · MeikiOCR · Manga-OCR INT8 · WinRT</strong>
+                        <strong id="hybrid-engines-list">PP-OCRv6 · NDLOCR-Lite v2 · PP-OCRv4-Japan · MeikiOCR · Manga-OCR INT8 · WinRT</strong>
                     </div>
                     <div class="progress-wrap" id="meiki-progress-wrap" hidden>
                         <div class="progress-track">
@@ -65,7 +71,7 @@
                     <div class="field-row">
                         <label for="sel-ocr-engine">Active OCR Pipeline</label>
                         <select id="sel-ocr-engine">
-                            <option value="hybrid">Hybrid Ensemble (All 6 Models — Recommended)</option>
+                            <option value="hybrid">Hybrid Ensemble (Parallel 6-Model — Recommended)</option>
                             <option value="ppocr5">PP-OCRv6 Only (Latest CJK/Japanese)</option>
                             <option value="ppocr">PP-OCRv4-Japan Only (DBNet + SVTR/CTC)</option>
                             <option value="meiki">MeikiOCR Only (Det + H/V Rec)</option>
@@ -73,24 +79,47 @@
                             <option value="winrt">Windows 11 WinRT OCR Only</option>
                         </select>
                     </div>
+                    <div class="field-row">
+                        <label for="sel-compute-mode">Compute Acceleration &amp; VRAM Mode</label>
+                        <select id="sel-compute-mode">
+                            <option value="auto">Auto (DirectML GPU if available, else 0 MB VRAM CPU)</option>
+                            <option value="directml">DirectML GPU (Hardware Accelerated)</option>
+                            <option value="cpu_zero_vram">0 MB VRAM Gaming Mode (Strict CPU-Only)</option>
+                        </select>
+                    </div>
                 </div>
 
                 <div class="settings-group card">
-                    <h2>Yomitan-Synced Scanning &amp; Window Behavior</h2>
+                    <h2>Triggers, Native Bridges &amp; Window Behavior</h2>
                     <p class="desc">
-                        Scan length, theme, popup size, and modifier automatically import from your <strong>Yomitan Settings</strong> tab.
+                        Scan length, theme, popup size, and modifier automatically import from your <strong>Yomitan Settings</strong> tab. Mouse side buttons swallow browser Back/Forward clicks while scanning.
                     </p>
                     <div class="status-row">
                         <span>Imported Yomitan Config:</span>
                         <strong id="yomi-sync-summary">Waiting for Yomitan Settings…</strong>
                     </div>
                     <div class="field-row">
-                        <label for="sel-scan-hotkey">Under-Cursor OCR Hotkey (Hold &amp; Hover)</label>
+                        <label for="sel-scan-hotkey">Under-Cursor Scan Trigger (Hold &amp; Hover)</label>
                         <select id="sel-scan-hotkey">
-                            <option value="Shift">Shift</option>
-                            <option value="Alt">Alt</option>
-                            <option value="Ctrl">Ctrl</option>
-                            <option value="Win">Win</option>
+                            <option value="Shift">Shift (Keyboard)</option>
+                            <option value="Alt">Alt (Keyboard)</option>
+                            <option value="Ctrl">Ctrl (Keyboard)</option>
+                            <option value="Win">Win (Keyboard)</option>
+                            <option value="XButton1">Mouse Side Button 1 (Back — Swallowed)</option>
+                            <option value="XButton2">Mouse Side Button 2 (Forward — Swallowed)</option>
+                            <option value="MButton">Middle Mouse Button (Swallowed)</option>
+                            <option value="F1">F1</option>
+                            <option value="F2">F2</option>
+                            <option value="F3">F3</option>
+                            <option value="F4">F4</option>
+                            <option value="F5">F5</option>
+                            <option value="F6">F6</option>
+                            <option value="F7">F7</option>
+                            <option value="F8">F8</option>
+                            <option value="F9">F9</option>
+                            <option value="F10">F10</option>
+                            <option value="F11">F11</option>
+                            <option value="F12">F12</option>
                         </select>
                     </div>
                     <div class="field-row">
@@ -112,8 +141,26 @@
                     </div>
                     <div class="check-row">
                         <label>
+                            <input type="checkbox" id="chk-native-text-first" checked>
+                            <span>Tier 0 Native Text Extraction First (UIA / IAccessible2 — &lt;5&nbsp;ms, 100% accuracy)</span>
+                        </label>
+                    </div>
+                    <div class="check-row">
+                        <label>
+                            <input type="checkbox" id="chk-media-sub-bridge" checked>
+                            <span>Tier 1 Direct Media Subtitle Bridge (MPV Named Pipe IPC + VLC UDP :19634)</span>
+                        </label>
+                    </div>
+                    <div class="check-row">
+                        <label>
+                            <input type="checkbox" id="chk-window-capture-first" checked>
+                            <span>Window-First Smart Capture (PrintWindow before GDI BitBlt)</span>
+                        </label>
+                    </div>
+                    <div class="check-row">
+                        <label>
                             <input type="checkbox" id="chk-close-to-tray" checked>
-                            <span>Close to System Tray (clicking × minimizes to tray instead of exiting)</span>
+                            <span>Close to System Tray (clicking &times; minimizes to tray instead of exiting)</span>
                         </label>
                     </div>
                     <div class="check-row">
@@ -143,16 +190,21 @@
                 </div>
 
                 <div class="settings-group card">
-                    <h2>Offline Japanese Audio (Windows 11 SAPI5 / OneCore TTS)</h2>
+                    <h2>Offline Japanese Audio &amp; AnkiConnect Status</h2>
                     <p class="desc">
-                        Plays natural offline Japanese pronunciation directly from Windows 11's native Japanese voice whenever you click a speaker icon in Yomitan.
+                        Plays natural offline Japanese pronunciation directly from Windows 11's native Japanese voice whenever you click a speaker icon in Yomitan, and connects to AnkiConnect on <code>127.0.0.1:8765</code>.
                     </p>
                     <div class="status-row">
                         <span>Active Voice:</span>
                         <strong id="tts-voice-name">Detecting…</strong>
                     </div>
+                    <div class="status-row">
+                        <span>AnkiConnect:</span>
+                        <strong id="anki-status-inline">Not checked yet</strong>
+                    </div>
                     <div class="btn-row">
                         <button id="btn-test-tts" class="btn">Test Offline Voice (「寒いですね」)</button>
+                        <button id="btn-check-anki" class="btn">Test AnkiConnect</button>
                     </div>
                 </div>
 
@@ -163,6 +215,94 @@
             </div>
         </section>
     </main>
+
+    <!-- First-Run Guided Setup Wizard Modal (Issue #13) -->
+    <div id="setup-wizard-backdrop" class="wizard-backdrop" hidden>
+        <div class="wizard-modal" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
+            <div class="wizard-header">
+                <div class="wizard-brand">
+                    <img src="/images/icon32.png" alt="Yomitan" class="brand-icon">
+                    <div>
+                        <h2 id="wizard-title">Welcome to YomiTanDesktop v2.0.0</h2>
+                        <div class="wizard-sub">3-step quick setup for instant universal Japanese lookups</div>
+                    </div>
+                </div>
+                <button id="btn-wizard-close" class="btn btn-compact" aria-label="Skip setup">&times;</button>
+            </div>
+
+            <div class="wizard-steps">
+                <span class="wiz-step active" data-step="1">1. Trigger &amp; Compute</span>
+                <span class="wiz-step" data-step="2">2. Dictionaries</span>
+                <span class="wiz-step" data-step="3">3. AnkiConnect</span>
+            </div>
+
+            <div class="wizard-body">
+                <div class="wizard-pane active" data-pane="1">
+                    <h3>Choose your scan trigger &amp; VRAM mode</h3>
+                    <p class="desc">
+                        Hold your trigger while hovering any Japanese text in browsers, PDFs, MPV/VLC subtitles, games, or manga. Tier&nbsp;0 native text extraction runs in &lt;5&nbsp;ms automatically and falls back to 6-model parallel OCR on images.
+                    </p>
+                    <div class="field-row">
+                        <label for="wiz-scan-hotkey">Scan Trigger</label>
+                        <select id="wiz-scan-hotkey">
+                            <option value="Shift">Shift (Classic Yomitan)</option>
+                            <option value="XButton1">Mouse Side Button 1 (Back — Swallowed)</option>
+                            <option value="XButton2">Mouse Side Button 2 (Forward — Swallowed)</option>
+                            <option value="MButton">Middle Mouse Button (Swallowed)</option>
+                            <option value="Alt">Alt</option>
+                            <option value="Ctrl">Ctrl</option>
+                            <option value="F4">F4</option>
+                        </select>
+                    </div>
+                    <div class="field-row">
+                        <label for="wiz-compute-mode">OCR Compute Mode</label>
+                        <select id="wiz-compute-mode">
+                            <option value="auto">Auto (DirectML GPU if available, else 0 MB VRAM CPU)</option>
+                            <option value="cpu_zero_vram">0 MB VRAM Gaming Mode (Strict CPU-Only)</option>
+                            <option value="directml">DirectML GPU (Hardware Accelerated)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="wizard-pane" data-pane="2">
+                    <h3>Import Japanese Dictionaries</h3>
+                    <p class="desc">
+                        YomiTanDesktop embeds 100% official Yomitan. Import at least one dictionary (such as <strong>Jitendex</strong> or <strong>JMdict</strong>, plus <strong>KANJIDIC</strong> and <strong>Kanjium Pitch Accent</strong>) inside <em>Settings &amp; Dictionaries &rarr; Configure installed and enabled dictionaries</em>.
+                    </p>
+                    <ul class="wiz-list">
+                        <li><strong>Jitendex (Recommended):</strong> Rich Japanese–English definitions with example sentences</li>
+                        <li><strong>KANJIDIC2:</strong> Kanji stroke counts, readings, and JLPT/Jouyou grades</li>
+                        <li><strong>Kanjium / Accents:</strong> Native pitch accent downstep graphs</li>
+                    </ul>
+                    <div class="btn-row">
+                        <button id="btn-wiz-open-dicts" class="btn btn-primary">Open Yomitan Dictionary Settings</button>
+                    </div>
+                </div>
+
+                <div class="wizard-pane" data-pane="3">
+                    <h3>Verify AnkiConnect (Optional)</h3>
+                    <p class="desc">
+                        One-click sentence mining works with Anki + AnkiConnect (addon <code>2055492159</code>) listening on <code>http://127.0.0.1:8765</code>.
+                    </p>
+                    <div class="status-row">
+                        <span>Status:</span>
+                        <strong id="wiz-anki-status">Click "Check AnkiConnect" to test live connection.</strong>
+                    </div>
+                    <div class="btn-row">
+                        <button id="btn-wiz-check-anki" class="btn">Check AnkiConnect (127.0.0.1:8765)</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="wizard-footer">
+                <button id="btn-wiz-back" class="btn" disabled>Back</button>
+                <div class="wizard-footer-right">
+                    <button id="btn-wiz-next" class="btn btn-primary">Next &rarr;</button>
+                    <button id="btn-wiz-finish" class="btn btn-primary" hidden>Finish Setup</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <script type="module" src="/desktop/desktop-shell.js"></script>
 </body>

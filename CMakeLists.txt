@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(YomiTanDesktop LANGUAGES CXX)
+project(YomiTanDesktop VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,6 +21,8 @@ add_executable(YomiTanDesktop WIN32
     src/core/image_utils.cpp
     src/core/japanese.cpp
     src/core/logger.cpp
+    src/core/native_text_reader.cpp
+    src/core/media_sub_bridge.cpp
     src/app_icon.rc
 )
 
@@ -32,5 +34,5 @@ target_include_directories(YomiTanDesktop PRIVATE
 
 target_compile_definitions(YomiTanDesktop PRIVATE UNICODE _UNICODE)
 target_link_libraries(YomiTanDesktop PRIVATE
-    ole32 oleaut32 uuid shell32 gdi32 user32 winhttp runtimeobject shlwapi comctl32
+    ole32 oleaut32 oleacc uuid shell32 gdi32 user32 winhttp runtimeobject shlwapi comctl32 ws2_32
 )

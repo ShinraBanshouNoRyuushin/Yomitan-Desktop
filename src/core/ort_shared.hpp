@@ -35,13 +35,55 @@
 
 namespace yomi::ocr {
 
-// Shared singleton ONNX Runtime loader so MeikiOCR, PP-OCRv4-Japan, and Manga-OCR INT8
-// share one onnxruntime.dll handle, one OrtEnv, and one CPUExecutionProvider thread pool (0 MB VRAM).
+enum class ComputeMode {
+    Auto,        // Use DirectML GPU if onnxruntime-directml is present, else CPU (0 MB VRAM)
+    DirectML,    // Prefer DirectML GPU adapter 0, fallback to CPU if unavailable
+    CpuZeroVram  // Strict 0 MB VRAM CPU-only Gaming Mode
+};
+
+inline ComputeMode parse_compute_mode(const std::string& s) {
+    if (s == "directml" || s == "gpu") return ComputeMode::DirectML;
+    if (s == "cpu" || s == "cpu_zero_vram" || s == "zero_vram") return ComputeMode::CpuZeroVram;
+    return ComputeMode::Auto;
+}
+
+inline std::string compute_mode_to_string(ComputeMode m) {
+    switch (m) {
+        case ComputeMode::DirectML: return "directml";
+        case ComputeMode::CpuZeroVram: return "cpu_zero_vram";
+        case ComputeMode::Auto:
+        default: return "auto";
+    }
+}
+
+// Shared singleton ONNX Runtime loader supporting both DirectML GPU acceleration
+// (when onnxruntime-directml is bundled) and strict 0 MB VRAM CPU-only Gaming Mode.
 class OrtSharedRuntime {
 public:
     static OrtSharedRuntime& instance() {
         static OrtSharedRuntime inst;
         return inst;
+    }
+
+    void set_compute_mode(ComputeMode mode) {
+        std::lock_guard<std::mutex> lk(mu_);
+        requested_mode_ = mode;
+    }
+
+    ComputeMode compute_mode() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return requested_mode_;
+    }
+
+    bool using_directml() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return dml_active_;
+    }
+
+    std::string active_provider_label() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (dml_active_) return "DirectML GPU";
+        return "CPU (0 MB VRAM)";
     }
 
     bool ensure_initialized(const std::filesystem::path& models_dir) {
@@ -97,10 +139,33 @@ public:
         api->SetIntraOpNumThreads(opts, 4);
         api->AddSessionConfigEntry(opts, "session.intra_op.allow_spinning", "0");
         api->AddSessionConfigEntry(opts, "session.inter_op.allow_spinning", "0");
-        opts_ = opts;
 
+        // Optional DirectML GPU Execution Provider (skipped strictly when CpuZeroVram Gaming Mode is active)
+        dml_active_ = false;
+        if (requested_mode_ != ComputeMode::CpuZeroVram) {
+            using FnAppendDml = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
+            auto append_dml = reinterpret_cast<FnAppendDml>(
+                reinterpret_cast<void*>(GetProcAddress(dll, "OrtSessionOptionsAppendExecutionProvider_DML")));
+            if (append_dml) {
+                api->DisableMemPattern(opts);
+                api->SetSessionExecutionMode(opts, ORT_SEQUENTIAL);
+                OrtStatus* dml_st = append_dml(opts, 0);
+                if (!dml_st) {
+                    dml_active_ = true;
+                    YOMI_INFO("ORT", "DirectML GPU Execution Provider attached (adapter 0)");
+                } else {
+                    const char* msg = api->GetErrorMessage(dml_st);
+                    YOMI_WARN("ORT", std::string("DirectML init fallback to CPU: ") + (msg ? msg : "unknown"));
+                    api->ReleaseStatus(dml_st);
+                }
+            } else {
+                YOMI_INFO("ORT", "DirectML export not present in bundled onnxruntime.dll; using CPU (0 MB VRAM)");
+            }
+        }
+
+        opts_ = opts;
         ready_ = true;
-        YOMI_INFO("ORT", "Shared ONNX Runtime CPUExecutionProvider initialized (0 MB VRAM, 4 threads)");
+        YOMI_INFO("ORT", std::string("Shared ONNX Runtime initialized -> ") + (dml_active_ ? "DirectML GPU" : "CPU (0 MB VRAM, 4 threads)"));
         return true;
     }
 
@@ -158,7 +223,9 @@ private:
         if (dll_) FreeLibrary(dll_);
     }
 
-    std::mutex mu_;
+    mutable std::mutex mu_;
+    ComputeMode requested_mode_ = ComputeMode::Auto;
+    bool dml_active_ = false;
     bool attempted_ = false;
     bool ready_ = false;
     HMODULE dll_ = nullptr;

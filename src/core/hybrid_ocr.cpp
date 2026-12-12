@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <numeric>
+#include <optional>
 #include <set>
 
 namespace yomi::ocr {
@@ -89,6 +91,22 @@ core::OcrLine build_projected_line(
 
 } // namespace
 
+uint64_t compute_roi_fingerprint(const img::ImageBGRA& roi) {
+    uint64_t h = 14695981039346656037ULL;
+    h ^= static_cast<uint64_t>(roi.width);
+    h *= 1099511628211ULL;
+    h ^= static_cast<uint64_t>(roi.height);
+    h *= 1099511628211ULL;
+    const size_t n = roi.pixels.size();
+    // Stride 16 bytes (4 BGRA pixels) for sub-millisecond fingerprinting over 1080x760 ROIs
+    for (size_t i = 0; i + 2 < n; i += 16) {
+        h ^= roi.pixels[i];     h *= 1099511628211ULL;
+        h ^= roi.pixels[i + 1]; h *= 1099511628211ULL;
+        h ^= roi.pixels[i + 2]; h *= 1099511628211ULL;
+    }
+    return h;
+}
+
 double normalized_char_similarity(const std::string& a, const std::string& b) {
     auto ca = utf8::decode(strip_whitespace_utf8(a));
     auto cb = utf8::decode(strip_whitespace_utf8(b));
@@ -128,7 +146,6 @@ HybridConsensusResult fuse_model_candidates(
     HybridConsensusResult out;
     if (cands.empty()) return out;
 
-    // Filter out empty or non-Japanese gibberish candidates when block_english is enabled
     std::vector<const ModelCandidate*> valid;
     for (const auto& c : cands) {
         std::string stripped = strip_whitespace_utf8(c.text);
@@ -147,7 +164,6 @@ HybridConsensusResult fuse_model_candidates(
         double ja_dens = japanese_script_density(ci.text);
         double conf = std::clamp(static_cast<double>(ci.avg_conf), 0.0, 1.0);
 
-        // Compute cross-model peer agreement
         double max_peer_sim = 0.0;
         int agree_count = 0;
         std::vector<std::string> supporters = {ci.engine};
@@ -161,10 +177,8 @@ HybridConsensusResult fuse_model_candidates(
             }
         }
 
-        // Context-aware engine prior based on empirical benchmarks
         double prior = 0.0;
         if (is_vertical || ci.aspect_ratio < 2.2f) {
-            // Vertical columns & compact manga/anime boxes: NDLOCR-Lite v2 + Manga-OCR INT8 + PP-OCRv6 lead
             if (ci.engine == "NDLOCR-v2") prior = 0.10;
             else if (ci.engine == "Manga-OCR") prior = 0.10;
             else if (ci.engine == "PP-OCRv6") prior = 0.08;
@@ -172,7 +186,6 @@ HybridConsensusResult fuse_model_candidates(
             else if (ci.engine == "PP-OCRv4") prior = 0.04;
             else prior = 0.01;
         } else {
-            // Standard & wide horizontal lines: PP-OCRv6 medium (34.5M) leads, backed by NDLOCR-v2 & PP-OCRv4
             if (ci.engine == "PP-OCRv6") prior = 0.11;
             else if (ci.engine == "NDLOCR-v2") prior = 0.07;
             else if (ci.engine == "PP-OCRv4") prior = 0.06;
@@ -184,7 +197,6 @@ HybridConsensusResult fuse_model_candidates(
             }
         }
 
-        // Majority consensus boost when 2+ independent neural models agree!
         double consensus_boost = (agree_count >= 2) ? 0.30 : (agree_count == 1 ? 0.20 : 0.0);
         double score = 0.38 * conf + 0.32 * ja_dens + 0.30 * max_peer_sim + prior + consensus_boost;
 
@@ -200,7 +212,6 @@ HybridConsensusResult fuse_model_candidates(
     out.text = winner.text;
     out.fused_score = static_cast<float>(best_score);
 
-    // Format active ensemble attribution
     std::string engines_str;
     for (size_t k = 0; k < best_supporters.size(); ++k) {
         if (k > 0) engines_str += " + ";
@@ -210,14 +221,11 @@ HybridConsensusResult fuse_model_candidates(
         ? ("Hybrid [" + engines_str + "]")
         : ("Hybrid (" + engines_str + ")");
 
-    // Pinpoint per-character bounding box alignment:
-    // ALWAYS prefer MeikiOCR's pixel-exact 2D glyph boxes when they align with the winning text!
     size_t win_cp_count = utf8::char_count(winner.text);
     bool aligned = false;
     for (const auto* peer : valid) {
         if (peer->engine == "MeikiOCR" && peer->line.words.size() >= win_cp_count &&
             peer->line.words.size() <= win_cp_count + 1) {
-            // Match exact prefix if MeikiOCR added a tiny trailing punctuation dot
             out.line.text = winner.text;
             out.line.words.clear();
             auto cps = utf8::decode(winner.text);
@@ -263,7 +271,6 @@ HybridOcrEngine::HybridOcrEngine(std::filesystem::path data_dir)
       manga_(std::make_unique<MangaOcrInt8>(data_dir_)),
       winrt_(std::make_unique<WinRtJapaneseOcr>()) {}
 
-
 void HybridOcrEngine::warmup_all() {
     std::lock_guard<std::mutex> lk(mu_);
     if (ppocr6_) (void)ppocr6_->is_available();
@@ -272,6 +279,11 @@ void HybridOcrEngine::warmup_all() {
     if (meiki_) (void)meiki_->is_available();
     if (manga_) (void)manga_->is_available();
     YOMI_INFO("HYBRID_OCR", "Background async warmup complete — all 5 offline ONNX engines (PP-OCRv6 + NDLOCR-v2 + PP-OCRv4 + MeikiOCR + Manga-OCR) hot in RAM!");
+}
+
+void HybridOcrEngine::clear_detection_cache() {
+    std::lock_guard<std::mutex> lk(mu_);
+    det_cache_ = {};
 }
 
 HybridModelStatus HybridOcrEngine::inspect_all_models(const std::filesystem::path& data_dir) {
@@ -292,7 +304,6 @@ HybridModelStatus HybridOcrEngine::inspect_all_models(const std::filesystem::pat
     st.installed_neural_count = (st.ppocr6_ready ? 1 : 0) + (st.ndlocr2_ready ? 1 : 0) +
                                 (st.ppocr_ready ? 1 : 0) + (st.meiki_ready ? 1 : 0) + (st.manga_ready ? 1 : 0);
 
-    // Sum unique model files in data/models without double-counting onnxruntime.dll
     std::error_code ec;
     auto mdir = data_dir / "models";
     if (std::filesystem::exists(mdir, ec)) {
@@ -312,6 +323,7 @@ HybridScanOutput HybridOcrEngine::recognize_under_cursor(
     const DetBox* exclude_roi_rect) {
     HybridScanOutput out;
     if (roi_bgra.width <= 4 || roi_bgra.height <= 4) return out;
+    auto t0 = std::chrono::steady_clock::now();
 
     std::lock_guard<std::mutex> lk(mu_);
 
@@ -324,6 +336,7 @@ HybridScanOutput HybridOcrEngine::recognize_under_cursor(
             out.lines = std::move(wr.lines);
             out.engine_label = "WinRT OCR";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
     if (mode == "meiki") {
@@ -334,9 +347,10 @@ HybridScanOutput HybridOcrEngine::recognize_under_cursor(
             out.lines = std::move(mr.lines);
             out.engine_label = "MeikiOCR";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
-    if ((mode == "ppocr6" || mode == "ppocr5")) {
+    if (mode == "ppocr6" || mode == "ppocr5") {
         auto pr = ppocr6_->recognize_bgra(roi_bgra, 0.30f, 0.50f);
         if (pr.ok && !pr.lines.empty()) {
             out.ok = true;
@@ -344,6 +358,7 @@ HybridScanOutput HybridOcrEngine::recognize_under_cursor(
             out.lines = std::move(pr.lines);
             out.engine_label = "PP-OCRv6";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
     if (mode == "ppocr") {
@@ -354,10 +369,10 @@ HybridScanOutput HybridOcrEngine::recognize_under_cursor(
             out.lines = std::move(pr.lines);
             out.engine_label = "PP-OCRv4-Japan";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
     if (mode == "manga") {
-        // Detect target box near cursor using PP-OCRv4 or MeikiOCR, else tight cursor crop
         auto boxes = ppocr_->is_available() ? ppocr_->detect_boxes(roi_bgra, 0.30f, 0.45f) : std::vector<DetBox>{};
         if (boxes.empty() && meiki_->is_available()) boxes = meiki_->detect_boxes(roi_bgra, 0.35f);
         DetBox target{
@@ -382,69 +397,95 @@ HybridScanOutput HybridOcrEngine::recognize_under_cursor(
             out.lines.push_back(build_projected_line(txt, target.x1, target.y1, crop.width, crop.height, is_vert, conf));
             out.engine_label = "Manga-OCR INT8";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
 
-    // === TRUE HYBRID MULTI-MODEL NEURAL ENSEMBLE ("hybrid" / "auto") ===
-    // Step 1: Fast-Path Detection (MeikiOCR Det handles BOTH horizontal lines & vertical manga columns in ~45ms!)
-    std::vector<DetBox> raw_boxes;
-    if (meiki_->is_available()) {
-        auto mb = meiki_->detect_boxes(roi_bgra, 0.35f);
-        raw_boxes.insert(raw_boxes.end(), mb.begin(), mb.end());
-    }
-    // Only invoke PP-OCRv5/v4 DBNet if MeikiOCR found no box near the cursor (saves ~80ms per scan!)
-    bool has_near_cursor = false;
-    for (const auto& b : raw_boxes) {
-        if (point_to_box_dist(local_cx, local_cy, b) <= 45.0) { has_near_cursor = true; break; }
-    }
-    if (!has_near_cursor) {
-        if (ppocr6_->is_available()) {
-            auto p5b = ppocr6_->detect_boxes(roi_bgra, 0.30f, 0.48f);
-            raw_boxes.insert(raw_boxes.end(), p5b.begin(), p5b.end());
-        } else if (ppocr_->is_available()) {
-            auto pb = ppocr_->detect_boxes(roi_bgra, 0.30f, 0.48f);
+    // === PARALLEL HYBRID MULTI-MODEL NEURAL ENSEMBLE WITH ROI PIXEL-HASH DETECTION CACHE ===
+    const uint64_t roi_hash = compute_roi_fingerprint(roi_bgra);
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<DetBox> all_boxes;
+
+    bool cache_hit = det_cache_.valid &&
+                     det_cache_.hash == roi_hash &&
+                     det_cache_.width == roi_bgra.width &&
+                     det_cache_.height == roi_bgra.height &&
+                     std::chrono::duration_cast<std::chrono::milliseconds>(now - det_cache_.timestamp).count() <= 2500;
+
+    if (cache_hit) {
+        all_boxes = det_cache_.boxes;
+        out.detection_cache_hit = true;
+    } else {
+        // Run MeikiOCR + PP-OCRv6 DBNet detectors in PARALLEL so stylized manga & dense UI lines are BOTH found!
+        std::future<std::vector<DetBox>> f_meiki;
+        std::future<std::vector<DetBox>> f_pp6;
+        bool has_meiki = meiki_->is_available();
+        bool has_pp6 = ppocr6_->is_available();
+        bool has_pp4 = (!has_pp6 && ppocr_->is_available());
+
+        if (has_meiki) {
+            f_meiki = std::async(std::launch::async, [this, &roi_bgra]() {
+                return meiki_->detect_boxes(roi_bgra, 0.35f);
+            });
+        }
+        if (has_pp6) {
+            f_pp6 = std::async(std::launch::async, [this, &roi_bgra]() {
+                return ppocr6_->detect_boxes(roi_bgra, 0.30f, 0.48f);
+            });
+        } else if (has_pp4) {
+            f_pp6 = std::async(std::launch::async, [this, &roi_bgra]() {
+                return ppocr_->detect_boxes(roi_bgra, 0.30f, 0.48f);
+            });
+        }
+
+        std::vector<DetBox> raw_boxes;
+        if (has_meiki) {
+            auto mb = f_meiki.get();
+            raw_boxes.insert(raw_boxes.end(), mb.begin(), mb.end());
+        }
+        if (has_pp6 || has_pp4) {
+            auto pb = f_pp6.get();
             raw_boxes.insert(raw_boxes.end(), pb.begin(), pb.end());
         }
-    }
-    std::vector<DetBox> all_boxes;
-    for (const auto& b : raw_boxes) {
-        int bw = b.x2 - b.x1, bh = b.y2 - b.y1;
-        bool b_vert = (bh > bw * 1.15);
-        bool merged = false;
-        for (auto& ex : all_boxes) {
-            int exw = ex.x2 - ex.x1, exh = ex.y2 - ex.y1;
-            bool ex_vert = (exh > exw * 1.15);
-            // CRITICAL FIX: NEVER merge vertical columns horizontally!
-            if (b_vert || ex_vert) {
-                if (box_iou(ex, b) > 0.45) {
-                    ex.x1 = std::min(ex.x1, b.x1); ex.y1 = std::min(ex.y1, b.y1);
-                    ex.x2 = std::max(ex.x2, b.x2); ex.y2 = std::max(ex.y2, b.y2);
+
+        for (const auto& b : raw_boxes) {
+            int bw = b.x2 - b.x1, bh = b.y2 - b.y1;
+            bool b_vert = (bh > bw * 1.15);
+            bool merged = false;
+            for (auto& ex : all_boxes) {
+                int exw = ex.x2 - ex.x1, exh = ex.y2 - ex.y1;
+                bool ex_vert = (exh > exw * 1.15);
+                if (b_vert || ex_vert) {
+                    if (box_iou(ex, b) > 0.45) {
+                        ex.x1 = std::min(ex.x1, b.x1); ex.y1 = std::min(ex.y1, b.y1);
+                        ex.x2 = std::max(ex.x2, b.x2); ex.y2 = std::max(ex.y2, b.y2);
+                        ex.conf = std::max(ex.conf, b.conf);
+                        merged = true;
+                        break;
+                    }
+                    continue;
+                }
+                int oy1 = std::max(ex.y1, b.y1);
+                int oy2 = std::min(ex.y2, b.y2);
+                int min_h = std::max(1, std::min(exh, bh));
+                double v_ov = (oy2 > oy1) ? (static_cast<double>(oy2 - oy1) / min_h) : 0.0;
+                int h_gap = std::max(b.x1 - ex.x2, ex.x1 - b.x2);
+                if (box_iou(ex, b) > 0.35 || (v_ov > 0.55 && h_gap <= static_cast<int>(min_h * 0.55))) {
+                    ex.x1 = std::min(ex.x1, b.x1);
+                    ex.y1 = std::min(ex.y1, b.y1);
+                    ex.x2 = std::max(ex.x2, b.x2);
+                    ex.y2 = std::max(ex.y2, b.y2);
                     ex.conf = std::max(ex.conf, b.conf);
                     merged = true;
                     break;
                 }
-                continue;
             }
-            int oy1 = std::max(ex.y1, b.y1);
-            int oy2 = std::min(ex.y2, b.y2);
-            int min_h = std::max(1, std::min(exh, bh));
-            double v_ov = (oy2 > oy1) ? (static_cast<double>(oy2 - oy1) / min_h) : 0.0;
-            int h_gap = std::max(b.x1 - ex.x2, ex.x1 - b.x2);
-            // Only merge horizontally-adjacent boxes when BOTH are horizontal lines
-            if (box_iou(ex, b) > 0.35 || (v_ov > 0.55 && h_gap <= static_cast<int>(min_h * 0.55))) {
-                ex.x1 = std::min(ex.x1, b.x1);
-                ex.y1 = std::min(ex.y1, b.y1);
-                ex.x2 = std::max(ex.x2, b.x2);
-                ex.y2 = std::max(ex.y2, b.y2);
-                ex.conf = std::max(ex.conf, b.conf);
-                merged = true;
-                break;
-            }
+            if (!merged) all_boxes.push_back(b);
         }
-        if (!merged) all_boxes.push_back(b);
+
+        det_cache_ = {roi_hash, roi_bgra.width, roi_bgra.height, now, all_boxes, true};
     }
 
-    // Find the text line box containing or closest to the cursor (skipping any box inside our own visible popup!)
     const DetBox* hit_box = nullptr;
     double best_dist = 42.0;
     for (const auto& b : all_boxes) {
@@ -472,74 +513,131 @@ HybridScanOutput HybridOcrEngine::recognize_under_cursor(
 
         std::vector<ModelCandidate> cands;
 
-        // Fast-Path Vote 1: PP-OCRv5 (horizontal) + MeikiOCR (horizontal or vertical)
-        float pp_conf = 0.0f;
-        std::string pp_text;
+        // Wave 1 (Parallel): PP-OCRv6 + MeikiOCR (+ NDLOCR-v2 on vertical columns)
+        std::future<std::optional<ModelCandidate>> f_p6;
+        std::future<std::optional<ModelCandidate>> f_mk;
+        std::future<std::optional<ModelCandidate>> f_ndl;
+        std::future<std::optional<ModelCandidate>> f_mg;
+
         if (!is_vert && ppocr6_->is_available()) {
-            core::OcrLine pl5;
-            float p5_conf = 0.0f;
-            if (ppocr6_->recognize_line_crop(crop, hit_box->x1, hit_box->y1, pl5, p5_conf)) {
-                pp_text = pl5.text;
-                pp_conf = p5_conf;
-                cands.push_back({"PP-OCRv6", pl5.text, std::move(pl5), p5_conf, false, aspect});
-            }
+            f_p6 = std::async(std::launch::async, [this, &crop, hit_box, aspect]() -> std::optional<ModelCandidate> {
+                core::OcrLine pl5;
+                float p5_conf = 0.0f;
+                if (ppocr6_->recognize_line_crop(crop, hit_box->x1, hit_box->y1, pl5, p5_conf)) {
+                    return ModelCandidate{"PP-OCRv6", pl5.text, std::move(pl5), p5_conf, false, aspect};
+                }
+                return std::nullopt;
+            });
+        } else if (is_vert && ppocr6_->is_available()) {
+            f_p6 = std::async(std::launch::async, [this, &crop, hit_box, aspect]() -> std::optional<ModelCandidate> {
+                auto rot_crop = img::rotate_90_ccw(crop);
+                core::OcrLine pl6v;
+                float p6v_conf = 0.0f;
+                if (ppocr6_->recognize_line_crop(rot_crop, hit_box->x1, hit_box->y1, pl6v, p6v_conf)) {
+                    return ModelCandidate{"PP-OCRv6", pl6v.text, {}, p6v_conf, true, aspect};
+                }
+                return std::nullopt;
+            });
         }
 
-        float mk_conf = 0.0f;
-        std::string mk_text;
         if (meiki_->is_available()) {
-            core::OcrLine ml;
-            if (meiki_->recognize_line_crop(crop, hit_box->x1, hit_box->y1, is_vert, 0.30f, ml, mk_conf)) {
-                mk_text = ml.text;
-                cands.push_back({"MeikiOCR", ml.text, std::move(ml), mk_conf, is_vert, aspect});
-            }
+            f_mk = std::async(std::launch::async, [this, &crop, hit_box, is_vert, aspect]() -> std::optional<ModelCandidate> {
+                core::OcrLine ml;
+                float mk_conf = 0.0f;
+                if (meiki_->recognize_line_crop(crop, hit_box->x1, hit_box->y1, is_vert, 0.30f, ml, mk_conf)) {
+                    return ModelCandidate{"MeikiOCR", ml.text, std::move(ml), mk_conf, is_vert, aspect};
+                }
+                return std::nullopt;
+            });
         }
 
-        // Fast-Path Early Exit: if horizontal PP-OCRv5 and MeikiOCR strongly agree, skip PP-OCRv4 & Manga-OCR (~120ms total!)
+        if (is_vert && ndlocr2_->is_available()) {
+            f_ndl = std::async(std::launch::async, [this, &crop, aspect]() -> std::optional<ModelCandidate> {
+                std::string ndl_text;
+                float ndl_conf = 0.0f;
+                if (ndlocr2_->recognize_crop(crop, ndl_text, ndl_conf)) {
+                    return ModelCandidate{"NDLOCR-v2", ndl_text, {}, ndl_conf, true, aspect};
+                }
+                return std::nullopt;
+            });
+        }
+
+        if (is_vert && manga_->is_available()) {
+            f_mg = std::async(std::launch::async, [this, &crop, aspect]() -> std::optional<ModelCandidate> {
+                std::string mg_text;
+                float mg_conf = 0.0f;
+                if (manga_->recognize_crop(crop, mg_text, mg_conf, 48)) {
+                    return ModelCandidate{"Manga-OCR", mg_text, {}, mg_conf, true, aspect};
+                }
+                return std::nullopt;
+            });
+        }
+
+        float pp_conf = 0.0f;
+        std::string pp_text, mk_text;
+        if (f_p6.valid()) {
+            if (auto r = f_p6.get()) {
+                pp_text = r->text;
+                pp_conf = r->avg_conf;
+                cands.push_back(std::move(*r));
+            }
+        }
+        if (f_mk.valid()) {
+            if (auto r = f_mk.get()) {
+                mk_text = r->text;
+                cands.push_back(std::move(*r));
+            }
+        }
+        if (f_ndl.valid()) {
+            if (auto r = f_ndl.get()) cands.push_back(std::move(*r));
+        }
+        if (f_mg.valid()) {
+            if (auto r = f_mg.get()) cands.push_back(std::move(*r));
+        }
+
+        // Fast-Path Early Exit on horizontal high-confidence agreement
         bool fast_agreed = (!is_vert && !pp_text.empty() && !mk_text.empty() &&
                             pp_conf >= 0.90f && normalized_char_similarity(pp_text, mk_text) >= 0.88);
 
-        // Vote 2: PP-OCRv4-Japan (only when horizontal fast-path didn't already reach high-confidence consensus)
-        if (!is_vert && !fast_agreed && ppocr_->is_available()) {
-            core::OcrLine pl;
-            float p4_conf = 0.0f;
-            if (ppocr_->recognize_line_crop(crop, hit_box->x1, hit_box->y1, pl, p4_conf)) {
-                if (pp_text.empty()) { pp_text = pl.text; pp_conf = p4_conf; }
-                cands.push_back({"PP-OCRv4", pl.text, std::move(pl), p4_conf, false, aspect});
-            }
-        }
+        // Wave 2 (Parallel tie-breaker only if horizontal Wave 1 disagreed or had low confidence)
+        if (!is_vert && !fast_agreed) {
+            std::future<std::optional<ModelCandidate>> f_p4;
+            std::future<std::optional<ModelCandidate>> f_ndl2;
+            std::future<std::optional<ModelCandidate>> f_mg2;
 
-        // Vote 2B: NDLOCR-Lite v2.0.0 PARSeq (0 MB VRAM) — runs on ALL vertical columns and horizontal disagreements!
-        bool need_ndl = is_vert || (!fast_agreed && (cands.empty() || pp_conf < 0.90f ||
-            (!pp_text.empty() && !mk_text.empty() && normalized_char_similarity(pp_text, mk_text) < 0.88)));
-        if (need_ndl && ndlocr2_->is_available()) {
-            std::string ndl_text;
-            float ndl_conf = 0.0f;
-            if (ndlocr2_->recognize_crop(crop, ndl_text, ndl_conf)) {
-                cands.push_back({"NDLOCR-v2", ndl_text, {}, ndl_conf, is_vert, aspect});
+            if (ppocr_->is_available()) {
+                f_p4 = std::async(std::launch::async, [this, &crop, hit_box, aspect]() -> std::optional<ModelCandidate> {
+                    core::OcrLine pl;
+                    float p4_conf = 0.0f;
+                    if (ppocr_->recognize_line_crop(crop, hit_box->x1, hit_box->y1, pl, p4_conf)) {
+                        return ModelCandidate{"PP-OCRv4", pl.text, std::move(pl), p4_conf, false, aspect};
+                    }
+                    return std::nullopt;
+                });
             }
-        }
-
-        // Also run PP-OCRv6 rotated 90 deg CCW on vertical columns for ultra-strong 4-model vertical consensus!
-        if (is_vert && ppocr6_->is_available()) {
-            auto rot_crop = img::rotate_90_ccw(crop);
-            core::OcrLine pl6v;
-            float p6v_conf = 0.0f;
-            if (ppocr6_->recognize_line_crop(rot_crop, hit_box->x1, hit_box->y1, pl6v, p6v_conf)) {
-                cands.push_back({"PP-OCRv6", pl6v.text, {}, p6v_conf, true, aspect});
+            if (ndlocr2_->is_available()) {
+                f_ndl2 = std::async(std::launch::async, [this, &crop, aspect]() -> std::optional<ModelCandidate> {
+                    std::string nt;
+                    float nc = 0.0f;
+                    if (ndlocr2_->recognize_crop(crop, nt, nc)) {
+                        return ModelCandidate{"NDLOCR-v2", nt, {}, nc, false, aspect};
+                    }
+                    return std::nullopt;
+                });
             }
-        }
-
-        // Vote 3: Manga-OCR INT8 — ALWAYS run on vertical columns, or on horizontal disagreement/low-confidence!
-        bool need_manga = is_vert || (!fast_agreed && (cands.empty() || pp_conf < 0.88f ||
-            (!pp_text.empty() && !mk_text.empty() && normalized_char_similarity(pp_text, mk_text) < 0.85)));
-
-        if (need_manga && manga_->is_available()) {
-            std::string mg_text;
-            float mg_conf = 0.0f;
-            if (manga_->recognize_crop(crop, mg_text, mg_conf, 48)) {
-                cands.push_back({"Manga-OCR", mg_text, {}, mg_conf, is_vert, aspect});
+            if (manga_->is_available()) {
+                f_mg2 = std::async(std::launch::async, [this, &crop, aspect]() -> std::optional<ModelCandidate> {
+                    std::string mt;
+                    float mc = 0.0f;
+                    if (manga_->recognize_crop(crop, mt, mc, 48)) {
+                        return ModelCandidate{"Manga-OCR", mt, {}, mc, false, aspect};
+                    }
+                    return std::nullopt;
+                });
             }
+            if (f_p4.valid()) { if (auto r = f_p4.get()) cands.push_back(std::move(*r)); }
+            if (f_ndl2.valid()) { if (auto r = f_ndl2.get()) cands.push_back(std::move(*r)); }
+            if (f_mg2.valid()) { if (auto r = f_mg2.get()) cands.push_back(std::move(*r)); }
         }
 
         auto fused = fuse_model_candidates(cands, hit_box->x1, hit_box->y1, cw, ch, is_vert, block_english);
@@ -547,51 +645,56 @@ HybridScanOutput HybridOcrEngine::recognize_under_cursor(
             out.ok = true;
             out.full_text = fused.text;
             out.lines.push_back(std::move(fused.line));
-            out.engine_label = fused.winning_engines;
-            YOMI_TRACE("HYBRID_OCR", "Under-cursor fused (" + out.engine_label + ", score=" +
-                       std::to_string(fused.fused_score) + "): \"" + out.full_text + "\"");
+            out.engine_label = out.detection_cache_hit ? (fused.winning_engines + " · Cached") : fused.winning_engines;
+            out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            YOMI_TRACE("HYBRID_OCR", "Under-cursor fused (" + out.engine_label + ", " +
+                       std::to_string(static_cast<int>(out.elapsed_ms)) + "ms): \"" + out.full_text + "\"");
             return out;
         }
     }
 
-    // Step 1B (Point 6): Automatic tilted / non-pure vertical & horizontal deskew fallback!
-    // If 0-deg detection missed or yielded no high-confidence hit, test compact +/-15 deg & +/-30 deg deskewed crops around cursor.
+    // Step 1B: Parallel auto-deskew fallback (+/-15 deg, +/-30 deg)
     {
-        float best_tilt_score = 0.78f;
-        HybridConsensusResult best_tilt;
-        float best_ang = 0.0f;
         const int crop_w = std::min(220, roi_bgra.width);
         const int crop_h = std::min(220, roi_bgra.height);
         static constexpr float kAngles[4] = {-15.0f, 15.0f, -30.0f, 30.0f};
+        std::vector<std::future<std::pair<float, HybridConsensusResult>>> futs;
         for (float ang : kAngles) {
-            auto deskew = img::extract_rotated_rect_upright(
-                roi_bgra, static_cast<float>(local_cx), static_cast<float>(local_cy),
-                static_cast<float>(crop_w), static_cast<float>(crop_h), ang, 1.0f);
-            if (deskew.width < 16 || deskew.height < 16) continue;
-            std::vector<ModelCandidate> tcands;
-            if (ndlocr2_->is_available()) {
-                std::string nt; float nc = 0.0f;
-                if (ndlocr2_->recognize_crop(deskew, nt, nc) && nc >= 0.72f) {
-                    tcands.push_back({"NDLOCR-v2", nt, {}, nc, false, 1.0f});
+            futs.push_back(std::async(std::launch::async, [this, &roi_bgra, local_cx, local_cy, crop_w, crop_h, ang, block_english]() {
+                auto deskew = img::extract_rotated_rect_upright(
+                    roi_bgra, static_cast<float>(local_cx), static_cast<float>(local_cy),
+                    static_cast<float>(crop_w), static_cast<float>(crop_h), ang, 1.0f);
+                if (deskew.width < 16 || deskew.height < 16) return std::make_pair(ang, HybridConsensusResult{});
+                std::vector<ModelCandidate> tcands;
+                if (ndlocr2_->is_available()) {
+                    std::string nt; float nc = 0.0f;
+                    if (ndlocr2_->recognize_crop(deskew, nt, nc) && nc >= 0.72f) {
+                        tcands.push_back({"NDLOCR-v2", nt, {}, nc, false, 1.0f});
+                    }
                 }
-            }
-            if (manga_->is_available()) {
-                std::string mt; float mc = 0.0f;
-                if (manga_->recognize_crop(deskew, mt, mc, 28) && mc >= 0.72f) {
-                    tcands.push_back({"Manga-OCR", mt, {}, mc, false, 1.0f});
+                if (manga_->is_available()) {
+                    std::string mt; float mc = 0.0f;
+                    if (manga_->recognize_crop(deskew, mt, mc, 28) && mc >= 0.72f) {
+                        tcands.push_back({"Manga-OCR", mt, {}, mc, false, 1.0f});
+                    }
                 }
-            }
-            if (!tcands.empty()) {
-                auto tf = fuse_model_candidates(
+                if (tcands.empty()) return std::make_pair(ang, HybridConsensusResult{});
+                return std::make_pair(ang, fuse_model_candidates(
                     tcands,
                     std::max(0, static_cast<int>(local_cx) - crop_w / 2),
                     std::max(0, static_cast<int>(local_cy) - crop_h / 2),
-                    crop_w, crop_h, false, block_english);
-                if (tf.ok && tf.fused_score > best_tilt_score) {
-                    best_tilt_score = tf.fused_score;
-                    best_tilt = std::move(tf);
-                    best_ang = ang;
-                }
+                    crop_w, crop_h, false, block_english));
+            }));
+        }
+        float best_tilt_score = 0.78f;
+        HybridConsensusResult best_tilt;
+        float best_ang = 0.0f;
+        for (auto& f : futs) {
+            auto [ang, tf] = f.get();
+            if (tf.ok && tf.fused_score > best_tilt_score) {
+                best_tilt_score = tf.fused_score;
+                best_tilt = std::move(tf);
+                best_ang = ang;
             }
         }
         if (best_tilt.ok) {
@@ -599,21 +702,20 @@ HybridScanOutput HybridOcrEngine::recognize_under_cursor(
             out.full_text = best_tilt.text;
             out.lines.push_back(std::move(best_tilt.line));
             out.engine_label = best_tilt.winning_engines + " (Auto-Deskew " + std::to_string(static_cast<int>(best_ang)) + "°)";
-            YOMI_TRACE("HYBRID_OCR", "Auto-deskew (" + std::to_string(static_cast<int>(best_ang)) + " deg) fused: "" + out.full_text + """);
+            out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             return out;
         }
     }
 
-    // Step 2: Fast native WinRT fallback if neural detectors found no box under cursor
+    // Step 2: Fast native WinRT fallback
     auto wr = winrt_->recognize_bgra(roi_bgra);
     if (wr.ok && !wr.lines.empty()) {
         out.ok = true;
         out.full_text = std::move(wr.full_text);
         out.lines = std::move(wr.lines);
         out.engine_label = "Hybrid (WinRT Fallback)";
-        return out;
     }
-
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return out;
 }
 
@@ -623,6 +725,7 @@ HybridScanOutput HybridOcrEngine::recognize_manual_crop(
     bool block_english) {
     HybridScanOutput out;
     if (upright_bgra.width <= 4 || upright_bgra.height <= 4) return out;
+    auto t0 = std::chrono::steady_clock::now();
 
     std::lock_guard<std::mutex> lk(mu_);
     const int cw = upright_bgra.width;
@@ -638,6 +741,7 @@ HybridScanOutput HybridOcrEngine::recognize_manual_crop(
             out.lines = std::move(wr.lines);
             out.engine_label = "WinRT Manual";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
     if (mode == "manga") {
@@ -649,6 +753,7 @@ HybridScanOutput HybridOcrEngine::recognize_manual_crop(
             out.lines.push_back(build_projected_line(txt, 0, 0, cw, ch, is_vert, conf));
             out.engine_label = "Manga-OCR Manual";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
     if (mode == "meiki") {
@@ -659,15 +764,17 @@ HybridScanOutput HybridOcrEngine::recognize_manual_crop(
             out.lines = std::move(mr.lines);
             out.engine_label = "MeikiOCR Manual";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
-    if ((mode == "ppocr6" || mode == "ppocr5")) {
+    if (mode == "ppocr6" || mode == "ppocr5") {
         auto pr = ppocr6_->recognize_bgra(upright_bgra, 0.25f, 0.45f);
         if (pr.ok && !pr.full_text.empty()) {
             out.ok = true;
             out.full_text = pr.full_text;
             out.lines = std::move(pr.lines);
             out.engine_label = "PP-OCRv6 Manual";
+            out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             return out;
         }
         core::OcrLine pl;
@@ -678,6 +785,7 @@ HybridScanOutput HybridOcrEngine::recognize_manual_crop(
             out.lines.push_back(std::move(pl));
             out.engine_label = "PP-OCRv6 Direct";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
     if (mode == "ppocr") {
@@ -687,6 +795,7 @@ HybridScanOutput HybridOcrEngine::recognize_manual_crop(
             out.full_text = pr.full_text;
             out.lines = std::move(pr.lines);
             out.engine_label = "PP-OCRv4 Manual";
+            out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             return out;
         }
         core::OcrLine pl;
@@ -697,94 +806,99 @@ HybridScanOutput HybridOcrEngine::recognize_manual_crop(
             out.lines.push_back(std::move(pl));
             out.engine_label = "PP-OCRv4 Direct";
         }
+        out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return out;
     }
 
-    // === TRUE 4-MODEL HYBRID ENSEMBLE FOR MANUAL BOX (Shift + M) ===
-    std::vector<ModelCandidate> cands;
+    // === PARALLEL 6-MODEL HYBRID ENSEMBLE FOR MANUAL BOX (Shift + M) ===
+    std::vector<std::future<std::optional<ModelCandidate>>> futs;
 
-    // 0. NDLOCR-Lite v2.0.0 PARSeq (Vertical + horizontal Japanese, furigana, handwriting, 0 MB VRAM!)
     if (ndlocr2_->is_available()) {
-        std::string ndl_text;
-        float ndl_conf = 0.0f;
-        if (ndlocr2_->recognize_crop(upright_bgra, ndl_text, ndl_conf)) {
-            cands.push_back({"NDLOCR-v2", ndl_text, {}, ndl_conf, is_vert, aspect});
-        }
+        futs.push_back(std::async(std::launch::async, [this, &upright_bgra, is_vert, aspect]() -> std::optional<ModelCandidate> {
+            std::string t; float c = 0.0f;
+            if (ndlocr2_->recognize_crop(upright_bgra, t, c)) return ModelCandidate{"NDLOCR-v2", t, {}, c, is_vert, aspect};
+            return std::nullopt;
+        }));
     }
-
-    // 1. Manga-OCR INT8 (King of manga bubbles, stylized anime titles, vertical text!)
     if (manga_->is_available()) {
-        std::string mg_text;
-        float mg_conf = 0.0f;
-        if (manga_->recognize_crop(upright_bgra, mg_text, mg_conf, 64)) {
-            cands.push_back({"Manga-OCR", mg_text, {}, mg_conf, is_vert, aspect});
-        }
+        futs.push_back(std::async(std::launch::async, [this, &upright_bgra, is_vert, aspect]() -> std::optional<ModelCandidate> {
+            std::string t; float c = 0.0f;
+            if (manga_->recognize_crop(upright_bgra, t, c, 64)) return ModelCandidate{"Manga-OCR", t, {}, c, is_vert, aspect};
+            return std::nullopt;
+        }));
     }
-
-    // 1B. PP-OCRv5 (latest multilingual CJK/Japanese recognizer)
     if (ppocr6_->is_available()) {
-        auto pr5 = ppocr6_->recognize_bgra(upright_bgra, 0.25f, 0.45f);
-        if (pr5.ok && !pr5.full_text.empty()) {
-            core::OcrLine ml5 = pr5.lines.size() == 1 ? pr5.lines[0] : build_projected_line(pr5.full_text, 0, 0, cw, ch, is_vert, 0.92f);
-            float avg_c = 0.92f;
-            if (!ml5.words.empty()) {
-                double s = 0.0;
-                for (const auto& w : ml5.words) s += w.confidence;
-                avg_c = static_cast<float>(s / ml5.words.size());
+        futs.push_back(std::async(std::launch::async, [this, &upright_bgra, cw, ch, is_vert, aspect]() -> std::optional<ModelCandidate> {
+            auto pr5 = ppocr6_->recognize_bgra(upright_bgra, 0.25f, 0.45f);
+            if (pr5.ok && !pr5.full_text.empty()) {
+                core::OcrLine ml5 = pr5.lines.size() == 1 ? pr5.lines[0] : build_projected_line(pr5.full_text, 0, 0, cw, ch, is_vert, 0.92f);
+                float avg_c = 0.92f;
+                if (!ml5.words.empty()) {
+                    double s = 0.0;
+                    for (const auto& w : ml5.words) s += w.confidence;
+                    avg_c = static_cast<float>(s / ml5.words.size());
+                }
+                return ModelCandidate{"PP-OCRv6", pr5.full_text, std::move(ml5), avg_c, is_vert, aspect};
             }
-            cands.push_back({"PP-OCRv6", pr5.full_text, std::move(ml5), avg_c, is_vert, aspect});
-        } else if (!is_vert) {
-            core::OcrLine pl5;
-            float p5c = 0.0f;
-            if (ppocr6_->recognize_line_crop(upright_bgra, 0, 0, pl5, p5c)) {
-                cands.push_back({"PP-OCRv6", pl5.text, std::move(pl5), p5c, false, aspect});
+            if (!is_vert) {
+                core::OcrLine pl5; float p5c = 0.0f;
+                if (ppocr6_->recognize_line_crop(upright_bgra, 0, 0, pl5, p5c)) {
+                    return ModelCandidate{"PP-OCRv6", pl5.text, std::move(pl5), p5c, false, aspect};
+                }
             }
-        }
+            return std::nullopt;
+        }));
     }
-
-    // 2. PP-OCRv4-Japan (both multi-line DBNet and direct horizontal single-line)
     if (ppocr_->is_available()) {
-        auto pr = ppocr_->recognize_bgra(upright_bgra, 0.25f, 0.45f);
-        if (pr.ok && !pr.full_text.empty()) {
-            core::OcrLine merged_line = pr.lines.size() == 1 ? pr.lines[0] : build_projected_line(pr.full_text, 0, 0, cw, ch, is_vert, 0.90f);
-            float avg_c = 0.90f;
-            if (!merged_line.words.empty()) {
-                double s = 0.0;
-                for (const auto& w : merged_line.words) s += w.confidence;
-                avg_c = static_cast<float>(s / merged_line.words.size());
+        futs.push_back(std::async(std::launch::async, [this, &upright_bgra, cw, ch, is_vert, aspect]() -> std::optional<ModelCandidate> {
+            auto pr = ppocr_->recognize_bgra(upright_bgra, 0.25f, 0.45f);
+            if (pr.ok && !pr.full_text.empty()) {
+                core::OcrLine merged = pr.lines.size() == 1 ? pr.lines[0] : build_projected_line(pr.full_text, 0, 0, cw, ch, is_vert, 0.90f);
+                float avg_c = 0.90f;
+                if (!merged.words.empty()) {
+                    double s = 0.0;
+                    for (const auto& w : merged.words) s += w.confidence;
+                    avg_c = static_cast<float>(s / merged.words.size());
+                }
+                return ModelCandidate{"PP-OCRv4", pr.full_text, std::move(merged), avg_c, is_vert, aspect};
             }
-            cands.push_back({"PP-OCRv4", pr.full_text, std::move(merged_line), avg_c, is_vert, aspect});
-        } else if (!is_vert) {
-            core::OcrLine pl;
-            float pconf = 0.0f;
-            if (ppocr_->recognize_line_crop(upright_bgra, 0, 0, pl, pconf)) {
-                cands.push_back({"PP-OCRv4", pl.text, std::move(pl), pconf, false, aspect});
+            if (!is_vert) {
+                core::OcrLine pl; float pconf = 0.0f;
+                if (ppocr_->recognize_line_crop(upright_bgra, 0, 0, pl, pconf)) {
+                    return ModelCandidate{"PP-OCRv4", pl.text, std::move(pl), pconf, false, aspect};
+                }
             }
-        }
+            return std::nullopt;
+        }));
     }
-
-    // 3. Fixed MeikiOCR
     if (meiki_->is_available()) {
-        auto mr = meiki_->recognize_crop_direct(upright_bgra, 0.30f);
-        if (mr.ok && !mr.full_text.empty()) {
-            core::OcrLine ml = mr.lines.size() == 1 ? mr.lines[0] : build_projected_line(mr.full_text, 0, 0, cw, ch, is_vert, 0.85f);
-            float avg_c = 0.85f;
-            if (!ml.words.empty()) {
-                double s = 0.0;
-                for (const auto& w : ml.words) s += w.confidence;
-                avg_c = static_cast<float>(s / ml.words.size());
+        futs.push_back(std::async(std::launch::async, [this, &upright_bgra, cw, ch, is_vert, aspect]() -> std::optional<ModelCandidate> {
+            auto mr = meiki_->recognize_crop_direct(upright_bgra, 0.30f);
+            if (mr.ok && !mr.full_text.empty()) {
+                core::OcrLine ml = mr.lines.size() == 1 ? mr.lines[0] : build_projected_line(mr.full_text, 0, 0, cw, ch, is_vert, 0.85f);
+                float avg_c = 0.85f;
+                if (!ml.words.empty()) {
+                    double s = 0.0;
+                    for (const auto& w : ml.words) s += w.confidence;
+                    avg_c = static_cast<float>(s / ml.words.size());
+                }
+                return ModelCandidate{"MeikiOCR", mr.full_text, std::move(ml), avg_c, is_vert, aspect};
             }
-            cands.push_back({"MeikiOCR", mr.full_text, std::move(ml), avg_c, is_vert, aspect});
-        }
+            return std::nullopt;
+        }));
     }
-
-    // 4. Windows 11 Native WinRT OCR
-    {
+    futs.push_back(std::async(std::launch::async, [this, &upright_bgra, cw, ch, is_vert, aspect]() -> std::optional<ModelCandidate> {
         auto wr = winrt_->recognize_bgra(upright_bgra);
         if (wr.ok && !wr.full_text.empty()) {
             core::OcrLine wl = wr.lines.size() == 1 ? wr.lines[0] : build_projected_line(wr.full_text, 0, 0, cw, ch, is_vert, 0.82f);
-            cands.push_back({"WinRT", wr.full_text, std::move(wl), 0.82f, is_vert, aspect});
+            return ModelCandidate{"WinRT", wr.full_text, std::move(wl), 0.82f, is_vert, aspect};
         }
+        return std::nullopt;
+    }));
+
+    std::vector<ModelCandidate> cands;
+    for (auto& f : futs) {
+        if (auto r = f.get()) cands.push_back(std::move(*r));
     }
 
     auto fused = fuse_model_candidates(cands, 0, 0, cw, ch, is_vert, block_english);
@@ -793,9 +907,10 @@ HybridScanOutput HybridOcrEngine::recognize_manual_crop(
         out.full_text = fused.text;
         out.lines.push_back(std::move(fused.line));
         out.engine_label = fused.winning_engines;
-        YOMI_INFO("HYBRID_OCR", "Manual box fused (" + out.engine_label + ", candidates=" +
+        YOMI_INFO("HYBRID_OCR", "Manual box parallel fused (" + out.engine_label + ", candidates=" +
                   std::to_string(cands.size()) + "): \"" + out.full_text + "\"");
     }
+    out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return out;
 }
 
