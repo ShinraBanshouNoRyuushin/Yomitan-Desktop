@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/hero-banner.svg" alt="YomiTanDesktop" width="100%" />
+  <img src="docs/assets/hero-banner.webp" alt="YomiTanDesktop" width="100%" />
   <br /><br />
   <a href="https://github.com/ShinraBanshouNoRyuushin/Yomitan-Desktop/releases/latest"><img src="https://img.shields.io/github/v/release/ShinraBanshouNoRyuushin/Yomitan-Desktop?style=flat-square&color=A855F7" alt="Release" /></a>
   <img src="https://img.shields.io/badge/C%2B%2B-23-00599C?style=flat-square" alt="C++23" />
