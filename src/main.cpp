@@ -2189,6 +2189,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     // Initialize Tier 0/1/2 Engine & 6-Model Offline Hybrid Multi-Model Neural OCR Suite
     app.load_prefs();
     app.media_bridge.start_vlc_udp_listener(19634);
+    {
+        std::error_code ec;
+        auto bundled = app.exe_dir / L"offline_models";
+        auto target = app.data_dir / L"models";
+        if (std::filesystem::exists(bundled / L"onnxruntime.dll", ec) && !std::filesystem::exists(target / L"onnxruntime.dll", ec)) {
+            std::filesystem::create_directories(target, ec);
+            std::filesystem::copy(bundled, target, std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing, ec);
+        }
+    }
     app.hybrid_ocr = std::make_shared<yomi::ocr::HybridOcrEngine>(app.data_dir);
     auto hst = yomi::ocr::HybridOcrEngine::inspect_all_models(app.data_dir);
     YOMI_INFO("HYBRID_OCR", "Offline model check: PP-OCRv6=" + std::string(hst.ppocr6_ready ? "READY" : "MISSING") + " NDLOCR-v2=" + std::string(hst.ndlocr2_ready ? "READY" : "MISSING") + " PP-OCRv4=" + std::string(hst.ppocr_ready ? "READY" : "MISSING") +
@@ -2228,7 +2237,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     app.main_hwnd = CreateWindowExW(
         0, L"YomiTanDesktopMainClass",
         L"YomiTanDesktop v2.0.0 — Tier 0/1/2 Hybrid Engine + 100% Yomitan",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 780,
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1260, 800,
         nullptr, nullptr, hInst, nullptr);
 
     WNDCLASSEXW view_wc{};
