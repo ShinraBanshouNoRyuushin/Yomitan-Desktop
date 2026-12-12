@@ -9,6 +9,8 @@
 #include "ppocr_v4.hpp"
 #include "winrt_ocr.hpp"
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -30,7 +32,7 @@ struct HybridModelStatus {
 };
 
 struct ModelCandidate {
-    std::string engine;          // "PP-OCRv4", "MeikiOCR", "Manga-OCR", "WinRT"
+    std::string engine;          // "PP-OCRv6", "NDLOCR-v2", "PP-OCRv4", "MeikiOCR", "Manga-OCR", "WinRT"
     std::string text;
     core::OcrLine line;          // Optional per-character boxes
     float avg_conf = 0.0f;
@@ -42,7 +44,7 @@ struct HybridConsensusResult {
     bool ok = false;
     std::string text;
     core::OcrLine line;
-    std::string winning_engines; // e.g. "Hybrid [PP-OCRv4 + MeikiOCR]"
+    std::string winning_engines; // e.g. "Hybrid [PP-OCRv6 + MeikiOCR]"
     float fused_score = 0.0f;
 };
 
@@ -51,9 +53,12 @@ struct HybridScanOutput {
     std::string full_text;
     std::vector<core::OcrLine> lines;
     std::string engine_label;
+    bool detection_cache_hit = false;
+    double elapsed_ms = 0.0;
 };
 
-// Pure platform-independent neural consensus & box projection helpers (unit-tested on Linux & Windows!)
+// Pure platform-independent neural consensus & ROI fingerprint helpers (unit-tested on Linux & Windows!)
+[[nodiscard]] uint64_t compute_roi_fingerprint(const img::ImageBGRA& roi);
 [[nodiscard]] double normalized_char_similarity(const std::string& a, const std::string& b);
 [[nodiscard]] double japanese_script_density(const std::string& utf8_text);
 [[nodiscard]] HybridConsensusResult fuse_model_candidates(
@@ -62,9 +67,8 @@ struct HybridScanOutput {
     bool is_vertical,
     bool block_english);
 
-// True 4-Engine Hybrid Multi-Model Neural OCR Suite:
-// Combines PP-OCRv4-Japan (DBNet + SVTR/CTC) + Fixed MeikiOCR (Det + H/V Rec) +
-// Manga-OCR INT8 (ViT + Japanese BERT) + Windows 11 Native WinRT OCR.
+// Parallel 6-Engine Hybrid Multi-Model Neural OCR Suite with ROI Pixel-Hash Detection Caching:
+// Combines PP-OCRv6 + NDLOCR-Lite v2.0.0 + PP-OCRv4-Japan + MeikiOCR + Manga-OCR INT8 + WinRT OCR.
 class HybridOcrEngine {
 public:
     explicit HybridOcrEngine(std::filesystem::path data_dir);
@@ -75,9 +79,9 @@ public:
 
     [[nodiscard]] static HybridModelStatus inspect_all_models(const std::filesystem::path& data_dir);
     void warmup_all();
+    void clear_detection_cache();
 
-    // Under-cursor hover OCR (Shift): multi-detector union + multi-recognizer consensus on hovered line
-    // mode: "hybrid" (default, all 4 engines), "ppocr", "meiki", "manga", "winrt"
+    // Under-cursor hover OCR: parallel dual-detector union (with ROI hash cache) + parallel recognizer voting
     [[nodiscard]] HybridScanOutput recognize_under_cursor(
         const img::ImageBGRA& roi_bgra,
         double local_cx,
@@ -86,15 +90,25 @@ public:
         bool block_english,
         const DetBox* exclude_roi_rect = nullptr);
 
-    // Manual rotated box OCR (Shift+M): runs all installed engines and fuses via cross-model consensus
+    // Manual rotated box OCR (Shift+M): parallel multi-engine consensus
     [[nodiscard]] HybridScanOutput recognize_manual_crop(
         const img::ImageBGRA& upright_bgra,
         const std::string& mode,
         bool block_english);
 
 private:
+    struct CachedDetEntry {
+        uint64_t hash = 0;
+        int width = 0;
+        int height = 0;
+        std::chrono::steady_clock::time_point timestamp{};
+        std::vector<DetBox> boxes;
+        bool valid = false;
+    };
+
     std::filesystem::path data_dir_;
     std::mutex mu_;
+    CachedDetEntry det_cache_;
     std::unique_ptr<PpOcrV4Japan> ppocr6_;
     std::unique_ptr<NdlOcrV2Parseq> ndlocr2_;
     std::unique_ptr<PpOcrV4Japan> ppocr_;

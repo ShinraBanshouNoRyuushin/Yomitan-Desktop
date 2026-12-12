@@ -293,3 +293,124 @@ body {
 }
 
 .status-row > span { flex-shrink: 0; white-space: nowrap; }
+
+/* v2.0.0 Compact Topbar Button & Guided Setup Wizard Modal */
+.btn-compact {
+    padding: 4px 10px;
+    font-size: 11.5px;
+}
+
+.wizard-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(10, 14, 24, 0.56);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 16px;
+}
+
+.wizard-backdrop[hidden] {
+    display: none;
+}
+
+.wizard-modal {
+    width: 100%;
+    max-width: 560px;
+    background-color: var(--background-color-light);
+    color: var(--text-color);
+    border: var(--thin-border-size) solid var(--separator-color1);
+    border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.wizard-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: var(--thin-border-size) solid var(--separator-color1);
+}
+
+.wizard-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.wizard-brand h2 {
+    margin: 0;
+    font-size: 16px;
+}
+
+.wizard-sub {
+    font-size: 12px;
+    color: var(--text-color-light1);
+}
+
+.wizard-steps {
+    display: flex;
+    gap: 8px;
+    padding: 10px 18px;
+    background-color: var(--background-color);
+    border-bottom: var(--thin-border-size) solid var(--separator-color1);
+}
+
+.wiz-step {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    color: var(--text-color-light1);
+    background-color: transparent;
+}
+
+.wiz-step.active {
+    background-color: var(--accent-color-transparent25);
+    color: var(--accent-color);
+}
+
+.wizard-body {
+    padding: 18px;
+    min-height: 210px;
+}
+
+.wizard-pane {
+    display: none;
+}
+
+.wizard-pane.active {
+    display: block;
+}
+
+.wizard-pane h3 {
+    margin: 0 0 8px 0;
+    font-size: 14.5px;
+}
+
+.wiz-list {
+    margin: 0 0 14px 18px;
+    padding: 0;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text-color);
+}
+
+.wizard-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px;
+    border-top: var(--thin-border-size) solid var(--separator-color1);
+    background-color: var(--background-color);
+}
+
+.wizard-footer-right {
+    display: flex;
+    gap: 8px;
+}

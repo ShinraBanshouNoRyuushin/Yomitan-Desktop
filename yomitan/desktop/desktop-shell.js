@@ -1,5 +1,5 @@
 /*
- * YomiTanDesktop Shell Controller (v3 — Hybrid Multi-Model Neural OCR)
+ * YomiTanDesktop Shell Controller (v2.0.0 — Tier 0/1/2 Hybrid Multi-Model Engine)
  */
 import {log} from '../js/core/log.js';
 import {WebExtension} from '../js/extension/web-extension.js';
@@ -9,11 +9,13 @@ window.__YOMITAN_DESKTOP_BACKEND__ = true;
 
 const pillBackend = document.getElementById('pill-backend');
 const pillOcr = document.getElementById('pill-ocr');
+const pillCompute = document.getElementById('pill-compute');
 const frameSearch = document.getElementById('frame-search');
 const frameSettings = document.getElementById('frame-settings');
 const diagLog = document.getElementById('diag-log');
 
 const meikiStatus = document.getElementById('meiki-status');
+const computeProviderLabel = document.getElementById('compute-provider-label');
 const hybridEnginesList = document.getElementById('hybrid-engines-list');
 const meikiProgressWrap = document.getElementById('meiki-progress-wrap');
 const meikiProgressFill = document.getElementById('meiki-progress-fill');
@@ -21,23 +23,44 @@ const meikiProgressText = document.getElementById('meiki-progress-text');
 const btnInstallMeiki = document.getElementById('btn-install-meiki');
 const btnTestPopup = document.getElementById('btn-test-popup');
 const btnTestTts = document.getElementById('btn-test-tts');
+const btnCheckAnki = document.getElementById('btn-check-anki');
+const btnOpenWizard = document.getElementById('btn-open-wizard');
 const ttsVoiceName = document.getElementById('tts-voice-name');
+const ankiStatusInline = document.getElementById('anki-status-inline');
 const yomiSyncSummary = document.getElementById('yomi-sync-summary');
 
 const selOcrEngine = document.getElementById('sel-ocr-engine');
+const selComputeMode = document.getElementById('sel-compute-mode');
 const selScanHotkey = document.getElementById('sel-scan-hotkey');
 const selManualHotkey = document.getElementById('sel-manual-hotkey');
+const selMultilineHotkey = document.getElementById('sel-multiline-hotkey');
+const chkNativeTextFirst = document.getElementById('chk-native-text-first');
+const chkMediaSubBridge = document.getElementById('chk-media-sub-bridge');
+const chkWindowCaptureFirst = document.getElementById('chk-window-capture-first');
 const chkCloseToTray = document.getElementById('chk-close-to-tray');
 const chkBlockEnglish = document.getElementById('chk-block-english');
 const chkContextOkurigana = document.getElementById('chk-context-okurigana');
 const chkRememberPopupPos = document.getElementById('chk-remember-popup-pos');
-const selMultilineHotkey = document.getElementById('sel-multiline-hotkey');
 const chkScanRomaji = document.getElementById('chk-scan-romaji');
+
+// Guided Setup Wizard elements
+const wizardBackdrop = document.getElementById('setup-wizard-backdrop');
+const btnWizardClose = document.getElementById('btn-wizard-close');
+const btnWizBack = document.getElementById('btn-wiz-back');
+const btnWizNext = document.getElementById('btn-wiz-next');
+const btnWizFinish = document.getElementById('btn-wiz-finish');
+const btnWizOpenDicts = document.getElementById('btn-wiz-open-dicts');
+const btnWizCheckAnki = document.getElementById('btn-wiz-check-anki');
+const wizScanHotkey = document.getElementById('wiz-scan-hotkey');
+const wizComputeMode = document.getElementById('wiz-compute-mode');
+const wizAnkiStatus = document.getElementById('wiz-anki-status');
 
 const uiChannel = new BroadcastChannel('yomitan-desktop-ui-v2');
 let backendInstance = null;
 let yomitanScanLength = 10;
 let yomitanTheme = 'light';
+let wizardStep = 1;
+let wizardAutoOpened = false;
 
 function appendLog(line) {
     const ts = new Date().toLocaleTimeString();
@@ -100,13 +123,16 @@ async function syncFromYomitanOptions() {
         let syncedMod = null;
         if (Array.isArray(scanning.inputs) && scanning.inputs.length > 0) {
             syncedMod = mapYomitanModifierToDesktop(scanning.inputs[0].include);
-            if (syncedMod) { selScanHotkey.value = syncedMod; }
+            // Do not overwrite custom Mouse Side Buttons or F-keys with Yomitan's keyboard-only modifier
+            const curVal = selScanHotkey.value;
+            const isCustomDesktopTrigger = curVal.startsWith('XButton') || curVal === 'MButton' || /^F\d+$/.test(curVal);
+            if (syncedMod && !isCustomDesktopTrigger) { selScanHotkey.value = syncedMod; }
         }
 
         const popupW = (typeof general.popupWidth === 'number' && general.popupWidth >= 240) ? general.popupWidth : 520;
         const popupH = (typeof general.popupHeight === 'number' && general.popupHeight >= 180) ? general.popupHeight : 380;
 
-        yomiSyncSummary.textContent = `Theme=${yomitanTheme}, ScanLen=${yomitanScanLength}, Popup=${popupW}×${popupH}, Mod=${syncedMod || selScanHotkey.value}`;
+        yomiSyncSummary.textContent = `Theme=${yomitanTheme}, ScanLen=${yomitanScanLength}, Popup=${popupW}×${popupH}, Trigger=${selScanHotkey.value}`;
 
         postNative({
             type: 'sync_yomitan_options',
@@ -140,6 +166,65 @@ function switchTab(tabName, optionalUrl) {
 
 for (const btn of document.querySelectorAll('.tab-btn')) {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+}
+
+// Guided Setup Wizard Logic
+function setWizardStep(step) {
+    wizardStep = Math.max(1, Math.min(3, step));
+    for (const el of document.querySelectorAll('.wiz-step')) {
+        el.classList.toggle('active', Number(el.dataset.step) === wizardStep);
+    }
+    for (const pane of document.querySelectorAll('.wizard-pane')) {
+        pane.classList.toggle('active', Number(pane.dataset.pane) === wizardStep);
+    }
+    btnWizBack.disabled = (wizardStep === 1);
+    btnWizNext.hidden = (wizardStep === 3);
+    btnWizFinish.hidden = (wizardStep !== 3);
+}
+
+function openWizard() {
+    if (wizScanHotkey) wizScanHotkey.value = selScanHotkey.value;
+    if (wizComputeMode && selComputeMode) wizComputeMode.value = selComputeMode.value;
+    setWizardStep(1);
+    if (wizardBackdrop) wizardBackdrop.hidden = false;
+}
+
+function closeWizard(markComplete) {
+    if (wizardBackdrop) wizardBackdrop.hidden = true;
+    if (markComplete) {
+        if (wizScanHotkey) selScanHotkey.value = wizScanHotkey.value;
+        if (wizComputeMode && selComputeMode) selComputeMode.value = wizComputeMode.value;
+        postNative({
+            type: 'complete_setup_wizard',
+            scanHotkey: selScanHotkey.value,
+            computeMode: selComputeMode ? selComputeMode.value : 'auto'
+        });
+        appendLog('Guided Setup Wizard completed and preferences saved.');
+    }
+}
+
+if (btnOpenWizard) btnOpenWizard.addEventListener('click', openWizard);
+if (btnWizardClose) btnWizardClose.addEventListener('click', () => closeWizard(true));
+if (btnWizBack) btnWizBack.addEventListener('click', () => setWizardStep(wizardStep - 1));
+if (btnWizNext) btnWizNext.addEventListener('click', () => setWizardStep(wizardStep + 1));
+if (btnWizFinish) btnWizFinish.addEventListener('click', () => closeWizard(true));
+if (btnWizOpenDicts) {
+    btnWizOpenDicts.addEventListener('click', () => {
+        closeWizard(false);
+        switchTab('settings', '/settings.html#dictionaries');
+    });
+}
+if (btnWizCheckAnki) {
+    btnWizCheckAnki.addEventListener('click', () => {
+        if (wizAnkiStatus) wizAnkiStatus.textContent = 'Checking 127.0.0.1:8765…';
+        postNative({ type: 'check_anki_connect' });
+    });
+}
+if (btnCheckAnki) {
+    btnCheckAnki.addEventListener('click', () => {
+        if (ankiStatusInline) ankiStatusInline.textContent = 'Checking 127.0.0.1:8765…';
+        postNative({ type: 'check_anki_connect' });
+    });
 }
 
 let shellAudioPlayer = null;
@@ -202,7 +287,7 @@ async function resolveYomitanMatchSpan(fullLine, charOffset, requireFullMatch = 
             const entries = (result && Array.isArray(result.dictionaryEntries)) ? result.dictionaryEntries : [];
             if (result && entries.length > 0 && typeof result.originalTextLength === 'number' && result.originalTextLength > 0) {
                 if (requireFullMatch && result.originalTextLength < cand.length) {
-                    continue; // Strict Romaji gate: must match 100% of the candidate word!
+                    continue;
                 }
                 return {
                     matchedLength: result.originalTextLength,
@@ -222,19 +307,27 @@ function pushDesktopPrefs() {
     postNative({
         type: 'update_prefs',
         ocrEngine: selOcrEngine.value,
+        computeMode: selComputeMode ? selComputeMode.value : 'auto',
         scanHotkey: selScanHotkey.value,
         manualHotkey: selManualHotkey.value,
+        multilineHotkey: selMultilineHotkey ? selMultilineHotkey.value : 'Space',
+        nativeTextFirst: chkNativeTextFirst ? chkNativeTextFirst.checked : true,
+        mediaSubBridge: chkMediaSubBridge ? chkMediaSubBridge.checked : true,
+        windowCaptureFirst: chkWindowCaptureFirst ? chkWindowCaptureFirst.checked : true,
         closeToTray: chkCloseToTray.checked,
         blockEnglish: chkBlockEnglish.checked,
         contextOkurigana: chkContextOkurigana.checked,
         rememberPopupPos: chkRememberPopupPos ? chkRememberPopupPos.checked : false,
-        multilineHotkey: selMultilineHotkey ? selMultilineHotkey.value : 'Space',
         scanRomaji: chkScanRomaji ? chkScanRomaji.checked : false
     });
 }
 
-for (const el of [selOcrEngine, selScanHotkey, selManualHotkey, selMultilineHotkey, chkCloseToTray, chkBlockEnglish, chkContextOkurigana, chkRememberPopupPos, chkScanRomaji]) {
-    el.addEventListener('change', pushDesktopPrefs);
+for (const el of [
+    selOcrEngine, selComputeMode, selScanHotkey, selManualHotkey, selMultilineHotkey,
+    chkNativeTextFirst, chkMediaSubBridge, chkWindowCaptureFirst,
+    chkCloseToTray, chkBlockEnglish, chkContextOkurigana, chkRememberPopupPos, chkScanRomaji
+]) {
+    if (el) el.addEventListener('change', pushDesktopPrefs);
 }
 
 btnInstallMeiki.addEventListener('click', () => {
@@ -289,19 +382,41 @@ if (window.chrome && window.chrome.webview && typeof window.chrome.webview.addEv
                 ? 'OCR: Hybrid 6-Model Ready'
                 : (cnt > 0 ? `OCR: Hybrid (${cnt}+1) Ready` : 'OCR: WinRT Only');
             pillOcr.className = 'pill ' + (cnt >= 1 ? 'pill-ok' : 'pill-warn');
+
+            const provider = msg.computeProvider || 'CPU (0 MB VRAM)';
+            if (computeProviderLabel) computeProviderLabel.textContent = provider;
+            if (pillCompute) {
+                pillCompute.textContent = `Compute: ${provider}`;
+                pillCompute.className = 'pill ' + (provider.includes('DirectML') ? 'pill-ok' : 'pill-info');
+            }
+
             ttsVoiceName.textContent = msg.ttsVoice || 'No Japanese SAPI voice detected';
             if (msg.prefs) {
                 if (msg.prefs.ocrEngine) selOcrEngine.value = msg.prefs.ocrEngine;
+                if (msg.prefs.computeMode && selComputeMode) selComputeMode.value = msg.prefs.computeMode;
                 if (msg.prefs.scanHotkey) selScanHotkey.value = msg.prefs.scanHotkey;
                 if (msg.prefs.manualHotkey) selManualHotkey.value = msg.prefs.manualHotkey;
+                if (msg.prefs.multilineHotkey && selMultilineHotkey) selMultilineHotkey.value = msg.prefs.multilineHotkey;
+                if (typeof msg.prefs.nativeTextFirst === 'boolean' && chkNativeTextFirst) chkNativeTextFirst.checked = msg.prefs.nativeTextFirst;
+                if (typeof msg.prefs.mediaSubBridge === 'boolean' && chkMediaSubBridge) chkMediaSubBridge.checked = msg.prefs.mediaSubBridge;
+                if (typeof msg.prefs.windowCaptureFirst === 'boolean' && chkWindowCaptureFirst) chkWindowCaptureFirst.checked = msg.prefs.windowCaptureFirst;
                 if (typeof msg.prefs.closeToTray === 'boolean') chkCloseToTray.checked = msg.prefs.closeToTray;
                 if (typeof msg.prefs.blockEnglish === 'boolean') chkBlockEnglish.checked = msg.prefs.blockEnglish;
                 if (typeof msg.prefs.contextOkurigana === 'boolean') chkContextOkurigana.checked = msg.prefs.contextOkurigana;
                 if (typeof msg.prefs.rememberPopupPos === 'boolean' && chkRememberPopupPos) chkRememberPopupPos.checked = msg.prefs.rememberPopupPos;
-                if (msg.prefs.multilineHotkey && selMultilineHotkey) selMultilineHotkey.value = msg.prefs.multilineHotkey;
                 if (typeof msg.prefs.scanRomaji === 'boolean' && chkScanRomaji) chkScanRomaji.checked = msg.prefs.scanRomaji;
+
+                if (msg.prefs.setupCompleted === false && !wizardAutoOpened) {
+                    wizardAutoOpened = true;
+                    openWizard();
+                }
             }
-            appendLog(`Native bridge ready. Hybrid neural=${cnt}/5 (${mb} MB), TTS="${msg.ttsVoice || 'none'}"`);
+            appendLog(`Native bridge ready (v2.0.0). Hybrid neural=${cnt}/5 (${mb} MB), Compute="${provider}", TTS="${msg.ttsVoice || 'none'}"`);
+        } else if (msg.type === 'anki_status') {
+            const label = msg.detail || (msg.connected ? 'Connected' : 'Not reachable');
+            if (wizAnkiStatus) wizAnkiStatus.textContent = label;
+            if (ankiStatusInline) ankiStatusInline.textContent = label;
+            appendLog(`AnkiConnect check: ${label}`);
         } else if (msg.type === 'meiki_progress') {
             meikiProgressWrap.hidden = false;
             const pct = Math.max(0, Math.min(100, Math.round((msg.progress || 0) * 100)));
