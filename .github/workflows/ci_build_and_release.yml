@@ -118,9 +118,9 @@ jobs:
                   public uint dmPanningWidth; public uint dmPanningHeight;
               }
               [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-              public static extern bool EnumDisplaySettingsW(string dev, int modeNum, ref DEVMODEW dm);
+              public static extern bool EnumDisplaySettingsW(IntPtr dev, int modeNum, ref DEVMODEW dm);
               [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-              public static extern int ChangeDisplaySettingsExW(string dev, ref DEVMODEW dm, IntPtr hwnd, uint flags, IntPtr lParam);
+              public static extern int ChangeDisplaySettingsExW(IntPtr dev, ref DEVMODEW dm, IntPtr hwnd, uint flags, IntPtr lParam);
               public const int ENUM_CURRENT_SETTINGS = -1;
               public const uint CDS_UPDATEREGISTRY = 0x00000001;
               public const uint DM_BITSPERPEL = 0x00040000;
@@ -133,7 +133,7 @@ jobs:
           $dm.dmSize = [uint16][System.Runtime.InteropServices.Marshal]::SizeOf($dm)
           $best = $null
           $bestArea = [uint64]0
-          for ($m = 0; [WinDisplayMax]::EnumDisplaySettingsW($null, $m, [ref]$dm); $m++) {
+          for ($m = 0; [WinDisplayMax]::EnumDisplaySettingsW([IntPtr]::Zero, $m, [ref]$dm); $m++) {
               $area = [uint64]$dm.dmPelsWidth * [uint64]$dm.dmPelsHeight
               if ($area -gt $bestArea -or ($area -eq $bestArea -and $best -ne $null -and $dm.dmBitsPerPel -ge $best.dmBitsPerPel -and $dm.dmDisplayFrequency -ge $best.dmDisplayFrequency)) {
                   $best = $dm
@@ -144,10 +144,10 @@ jobs:
           }
           if ($null -eq $best) { throw 'FATAL: EnumDisplaySettingsW returned zero display modes.' }
           $best.dmFields = [WinDisplayMax]::DM_PELSWIDTH -bor [WinDisplayMax]::DM_PELSHEIGHT -bor [WinDisplayMax]::DM_BITSPERPEL -bor [WinDisplayMax]::DM_DISPLAYFREQUENCY
-          $rc = [WinDisplayMax]::ChangeDisplaySettingsExW($null, [ref]$best, [IntPtr]::Zero, [WinDisplayMax]::CDS_UPDATEREGISTRY, [IntPtr]::Zero)
+          $rc = [WinDisplayMax]::ChangeDisplaySettingsExW([IntPtr]::Zero, [ref]$best, [IntPtr]::Zero, [WinDisplayMax]::CDS_UPDATEREGISTRY, [IntPtr]::Zero)
           $cur = New-Object WinDisplayMax+DEVMODEW
           $cur.dmSize = [uint16][System.Runtime.InteropServices.Marshal]::SizeOf($cur)
-          [void][WinDisplayMax]::EnumDisplaySettingsW($null, [WinDisplayMax]::ENUM_CURRENT_SETTINGS, [ref]$cur)
+          [void][WinDisplayMax]::EnumDisplaySettingsW([IntPtr]::Zero, [WinDisplayMax]::ENUM_CURRENT_SETTINGS, [ref]$cur)
           Write-Host "[DISPLAY] ChangeDisplaySettingsExW rc=$rc | Active: $($cur.dmPelsWidth)x$($cur.dmPelsHeight)@$($cur.dmDisplayFrequency)Hz | Max Enumerated: $($best.dmPelsWidth)x$($best.dmPelsHeight)@$($best.dmDisplayFrequency)Hz"
           if ($cur.dmPelsWidth -lt $best.dmPelsWidth -or $cur.dmPelsHeight -lt $best.dmPelsHeight) {
               throw "FATAL: Windows VM active resolution ($($cur.dmPelsWidth)x$($cur.dmPelsHeight)) is below enumerated max ($($best.dmPelsWidth)x$($best.dmPelsHeight))!"
